@@ -311,6 +311,33 @@ inline bool InstallPresentationUnloadGuard(const FH2ModApi* api, FH2Mod* mod, ui
                               reinterpret_cast<void*>(base + site), EmptyPresentationSlot, nullptr);
 }
 
+#ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
+inline void MissingCommandList(FH2Context* context, void*) {
+    if (context->rdx || !Shared().custom.load()) return;
+    static std::atomic<unsigned> reported{0};
+    if (reported.fetch_add(1, std::memory_order_relaxed) < 8)
+        Log("mirror investigation: native command submission has no cached list (slot=%u)",
+            static_cast<unsigned>(context->rcx));
+}
+#endif
+
+#ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
+template<unsigned Stage>
+inline void AutoshowProbe(FH2Context* c, void*) {
+    static std::atomic<uint64_t> previous{~uint64_t{0}};
+    uint64_t value = 0;
+    if constexpr (Stage == 0) value = Value<uint8_t>(c->rax + 0x318c);
+    if constexpr (Stage == 1) value = static_cast<uint32_t>(c->rdx);
+    if constexpr (Stage == 2 || Stage == 4 || Stage == 5) value = static_cast<uint8_t>(c->rax);
+    if constexpr (Stage == 3) value = c->rdi != 0;
+    if (previous.exchange(value, std::memory_order_relaxed) == value) return;
+    constexpr const char* names[] = {"homespace load gate", "homespace requested track",
+        "homespace show ready", "camera component resolved", "camera first readiness",
+        "camera second readiness"};
+    Log("autoshow trace: %s=%u", names[Stage], static_cast<unsigned>(value));
+}
+#endif
+
 inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
     auto& state = Shared();
     state.api = api;
@@ -348,6 +375,38 @@ inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
     };
 #ifdef TRACKLOADER_LOD_DIAGNOSTICS
     TrackLodDiag::Install(api, mod, base);
+#endif
+#ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
+    const unsigned char submit[] = {0x49,0x8b,0x41,0x30,0x45,0x33,0xc0};
+    unsigned char actualSubmit[sizeof submit] = {};
+    if (!TrackOwnership::Read(base + 0x1385beb, actualSubmit, sizeof actualSubmit) ||
+        memcmp(actualSubmit, submit, sizeof submit) ||
+        !api->hook_instruction(mod, "TrackLoader missing render command list diagnostic",
+                               reinterpret_cast<void*>(base + 0x1385beb), MissingCommandList, nullptr))
+        Log("mirror investigation: missing command list diagnostic unavailable");
+#endif
+#ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
+    const struct {
+        uintptr_t rva;
+        unsigned char signature[5];
+        FH2InstructionFn callback;
+    } autoshowProbes[] = {
+        {0x8adfc3, {0x80,0xb8,0x8c,0x31,0x00}, AutoshowProbe<0>},
+        {0x8ae011, {0xe8,0xda,0xcb,0x2a,0x00}, AutoshowProbe<1>},
+        {0x93d2b5, {0x84,0xc0,0x0f,0x95,0xc0}, AutoshowProbe<2>},
+        {0x978dcf, {0x48,0x85,0xff,0x74,0x18}, AutoshowProbe<3>},
+        {0x978ddc, {0x84,0xc0,0x74,0x1c,0x48}, AutoshowProbe<4>},
+        {0x978de8, {0x84,0xc0,0x74,0x10,0x48}, AutoshowProbe<5>},
+    };
+    for (const auto& probe : autoshowProbes) {
+        unsigned char actual[sizeof probe.signature] = {};
+        if (!TrackOwnership::Read(base + probe.rva, actual, sizeof actual) ||
+            memcmp(actual, probe.signature, sizeof actual) ||
+            !api->hook_instruction(mod, "TrackLoader Autoshow flow diagnostic",
+                                   reinterpret_cast<void*>(base + probe.rva), probe.callback, nullptr))
+            Log("autoshow trace: probe at game+0x%llx unavailable",
+                static_cast<unsigned long long>(probe.rva));
+    }
 #endif
     unsigned installed = 0;
     for (const auto& site : sites)

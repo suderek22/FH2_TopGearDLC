@@ -63,6 +63,14 @@ public:
         return true;
     }
     bool Held() const { return lease; }
+    bool AllowNativePauseDispatch() {
+        TrackVisit::Client callback;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            callback = client;
+        }
+        return callback.allowNativePauseDispatch && callback.allowNativePauseDispatch(callback.user);
+    }
     bool Attached() {
         std::lock_guard<std::mutex> lock(mutex);
         return attached;
@@ -102,7 +110,9 @@ class Runtime {
         lastError = error;
         bool playable = pause && reinterpret_cast<bool(*)(void*)>(base + 0x963560)(pause);
         coordinator.Tick(pause, settled && map.current == 542 && playable);
-        if (coordinator.Held() && !(settled && map.current != 542 && playable)) return 0;
+        // Buy Cars leaves normal free roam before HomeSpace02 loads. The
+        // native pause dispatcher must keep running during that menu flow.
+        if (coordinator.Held() && !coordinator.AllowNativePauseDispatch()) return 0;
         return original(pause);
     }
 public:

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "track_version.h"
 #include "track_media.h"
 #include "track_session.h"
 #include "track_time_weather.h"
@@ -804,7 +805,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     FH2ModInfo info = {};
     info.size = sizeof info;
     info.name = ModName;
-    info.version = "0.7.3-rc7";
+    info.version = TRACKLOADER_VERSION;
     info.platform_version = "2.9.0";
     info.description = "Persistent experimental multi-map travel with verified mainland return.";
     info.offline_only = 1;

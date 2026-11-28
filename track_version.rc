@@ -1,0 +1,26 @@
+#include <windows.h>
+#include "track_version.h"
+
+1 VERSIONINFO
+ FILEVERSION TRACKLOADER_FILE_VERSION
+ PRODUCTVERSION TRACKLOADER_FILE_VERSION
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", TRACKLOADER_AUTHOR
+            VALUE "FileDescription", "TrackLoader for Forza Horizon 2"
+            VALUE "FileVersion", TRACKLOADER_VERSION
+            VALUE "ProductName", "TrackLoader"
+            VALUE "ProductVersion", TRACKLOADER_VERSION
+            VALUE "LegalCopyright", TRACKLOADER_AUTHOR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
