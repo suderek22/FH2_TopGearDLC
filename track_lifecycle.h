@@ -15,7 +15,8 @@ struct Names {
     std::string EntityPath(const char* state) const { return "EntityModel\\" + Entity(state) + ".xml"; }
     bool Contains(const std::string& path) const {
         return path == FlowPath() || path == EntityPath("enter") || path == EntityPath("return") ||
-            path == EntityPath("static_route") || path == EntityPath("mainland");
+            path == EntityPath("static_route") || path == EntityPath("mainland") ||
+            path == EntityPath("native_race");
     }
 };
 }

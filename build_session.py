@@ -82,8 +82,11 @@ def build(media, visit, database, source_database, output, arrival_position=None
         raise ValueError("First test requires the approved static collision profile")
     if (lifecycle.get("return_startup") != namespace + ".resume_mainland" or
             lifecycle.get("stock_mainland_startup_used") is not False or
-            verify_files(visit, lifecycle) != lifecycle_paths(namespace)):
-        raise ValueError("First test requires the five-resource dedicated native return")
+            verify_files(visit, lifecycle) !=
+            lifecycle_paths(namespace) | (
+                {"EntityModel\\entities_" + namespace + "_native_race.xml"}
+                if lifecycle.get("native_race_test") else set())):
+        raise ValueError("First test requires the dedicated native return and optional native race launcher")
     verify_files(media, world)
     validate_media(media / "mediaoverride" / "tracks" / name, name, world["arrival"])
     position = world["arrival"]["candidate_position"]

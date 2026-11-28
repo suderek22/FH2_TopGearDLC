@@ -15,13 +15,12 @@
 namespace TrackPauseMap {
 // Track names match the stock lengths, so the heap-backed std::strings are rewritten in place.
 constexpr char StockLow[] = "Data_Bound\\Anthem_Map\\low.png";
-constexpr char TrackLow[] = "Data_Bound\\TrackLoader\\pm.png";
 constexpr char StockHigh[] = "Data_Bound\\Anthem_Map\\high.png";
-constexpr char TrackHigh[] = "Data_Bound\\TrackLoader\\pmh.png";
-static_assert(sizeof StockLow == sizeof TrackLow && sizeof StockHigh == sizeof TrackHigh,
-              "pause-map texture names must match in length");
-constexpr const char* LowMediaPath = "UI\\textures\\data_bound\\TrackLoader\\pm-0-0.swatchbin";
-constexpr const char* HighMediaFormat = "UI\\textures\\data_bound\\TrackLoader\\pmh-%u-%u.swatchbin";
+inline std::string TrackDirectory(int id) {
+    char name[12] = {};
+    snprintf(name, sizeof name, "trk%08x", static_cast<unsigned>(id));
+    return name;
+}
 constexpr unsigned HighRows = 4, HighColumns = 7;
 constexpr size_t HeaderBytes = 83, LowBytes = HeaderBytes + 3584 * 2048, HighBytes = HeaderBytes + 1024 * 1024;
 constexpr float StockSize = 12000.0f;
@@ -37,11 +36,14 @@ constexpr uintptr_t SizeField = 0x2c, CurrentSizeField = 0x38, OffsetField = 0x7
 
 struct Preset {
     bool enabled = false;
+    int trackId = 0;
     float size = 0;
     float offsetX = 0;
     float offsetZ = 0;
+    float zoomNearFraction = 0.4f;
     bool Valid() const {
         return !enabled || (std::isfinite(size) && size >= 100 && size <= StockSize &&
+            std::isfinite(zoomNearFraction) && zoomNearFraction >= 0.1f && zoomNearFraction <= 0.95f &&
             std::isfinite(offsetX) && std::fabs(offsetX) <= 20000 &&
             std::isfinite(offsetZ) && std::fabs(offsetZ) <= 20000);
     }
@@ -60,7 +62,7 @@ inline bool Native(const unsigned char* data, size_t size, uint16_t width, uint1
 }
 
 // lowPath: 3584x2048 swatchbin; highPath: the 4x7 grid of 1024x1024 swatchbins concatenated row-major.
-inline bool Publish(const FH2ModApi* api, FH2Mod* mod, const std::wstring& lowPath, const std::string& lowHash,
+inline bool Publish(const FH2ModApi* api, FH2Mod* mod, int trackId, const std::wstring& lowPath, const std::string& lowHash,
                     const std::wstring& highPath, const std::string& highHash, std::string& error) {
     TrackMedia::MappedFile low, high;
     std::string digest;
@@ -85,13 +87,15 @@ inline bool Publish(const FH2ModApi* api, FH2Mod* mod, const std::wstring& lowPa
     }
     std::string published[1 + HighRows * HighColumns];
     unsigned count = 0;
-    bool ok = api->set_file(mod, LowMediaPath, low.data, low.size);
-    if (ok) published[count++] = LowMediaPath;
+    const std::string prefix = "UI\\textures\\data_bound\\" + TrackDirectory(trackId) + "\\";
+    const std::string lowMedia = prefix + "pm-0-0.swatchbin";
+    bool ok = api->set_file(mod, lowMedia.c_str(), low.data, low.size);
+    if (ok) published[count++] = lowMedia;
     for (unsigned row = 0; ok && row < HighRows; ++row) {
         for (unsigned column = 0; ok && column < HighColumns; ++column) {
-            char path[96] = {};
-            snprintf(path, sizeof path, HighMediaFormat, row, column);
-            ok = api->set_file(mod, path, tiles + (row * HighColumns + column) * HighBytes, HighBytes);
+            const std::string path = prefix + "pmh-" + std::to_string(row) + "-" +
+                std::to_string(column) + ".swatchbin";
+            ok = api->set_file(mod, path.c_str(), tiles + (row * HighColumns + column) * HighBytes, HighBytes);
             if (ok) published[count++] = path;
         }
     }
@@ -294,12 +298,12 @@ inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
     state.installed = true;
 }
 // The image covers x in [offsetX, offsetX + 1.75 size], z in [offsetZ, offsetZ + size].
-inline void Activate(float size, float offsetX, float offsetZ) {
+inline void Activate(float size, float offsetX, float offsetZ, float zoomNearFraction) {
     State& state = Get();
     if (!state.installed) return;
     const float width = size * 1.75f, inset = size * 0.05f;
     // Visible height is 2 x distance; keep a 16:9 view inside the image with a small margin.
-    const float farthest = 0.95f * (std::min)(size * 0.5f, width * 0.5f / (16.0f / 9.0f)), nearest = farthest * 0.4f;
+    const float farthest = 0.95f * (std::min)(size * 0.5f, width * 0.5f / (16.0f / 9.0f)), nearest = farthest * zoomNearFraction;
     const float view[4] = {offsetX, offsetZ, offsetX + width, offsetZ + size};
     const float cursor[4] = {view[0] + inset, view[1] + inset, view[2] - inset, view[3] - inset};
     const float zoom[4] = {nearest, farthest, nearest * 1.6f, farthest * 1.6f};
@@ -326,16 +330,17 @@ struct Values {
 
 class Swap {
     struct SharedRef { uintptr_t object; uintptr_t control; };
-    struct Layer { const char* stock; const char* track; size_t length; };
+    struct Layer { const char* stock; bool high; size_t length; };
     struct Profile { const char* name; Layer layers[2]; unsigned count; };
-    static constexpr Layer Low = {StockLow, TrackLow, sizeof StockLow - 1};
-    static constexpr Layer High = {StockHigh, TrackHigh, sizeof StockHigh - 1};
+    static constexpr Layer Low = {StockLow, false, sizeof StockLow - 1};
+    static constexpr Layer High = {StockHigh, true, sizeof StockHigh - 1};
     static constexpr Profile Profiles[] = {{"PauseMenu", {Low, Low}, 1}, {"test", {Low, High}, 2}};
     static constexpr unsigned ProfileCount = sizeof Profiles / sizeof Profiles[0];
 
     uintptr_t base = 0;
     bool applied[ProfileCount] = {};
     Preset active;
+    std::string trackLow, trackHigh;
 
     static void Release(uintptr_t control) {
         if (!control) return;
@@ -377,7 +382,7 @@ class Swap {
         return values;
     }
     Values Side(const Layer& layer, bool track) const {
-        return track ? Make(layer.track, layer.length, active.size, active.offsetX, active.offsetZ) :
+        return track ? Make((layer.high ? trackHigh : trackLow).c_str(), layer.length, active.size, active.offsetX, active.offsetZ) :
                        Make(layer.stock, layer.length, StockSize, StockOffset[0], StockOffset[2]);
     }
     static bool Put(uintptr_t symbolizer, uintptr_t text, const Values& values) {
@@ -450,6 +455,13 @@ public:
         }
         base = image;
         active = preset;
+        const std::string prefix = "Data_Bound\\" + TrackDirectory(preset.trackId) + "\\";
+        trackLow = prefix + "pm.png";
+        trackHigh = prefix + "pmh.png";
+        if (trackLow.size() != Low.length || trackHigh.size() != High.length) {
+            error = "pause map texture names do not fit the native profile";
+            return false;
+        }
         bool ok = true;
         for (unsigned i = 0; i < ProfileCount; ++i) {
             std::string failure;

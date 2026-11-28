@@ -58,9 +58,9 @@ inline void Describe(const char* event, uintptr_t presentation, int result = -1)
     for (char& c : name) if (c && (c < 32 || c > 126)) c = '?';
     if (!strcmp(name, "TopGearCPS")) Shared().custom = true;
 #ifdef TRACKLOADER_LOD_DIAGNOSTICS
-    if (!strcmp(name, "TopGearCPS") && strcmp(event, "unload") &&
+    if ((!strcmp(name, "TopGearCPS") || !_stricmp(name, "GreenHell")) && strcmp(event, "unload") &&
         TrackLodDiag::Shared().presentation.load() != presentation)
-        TrackLodDiag::Activate(presentation);
+        TrackLodDiag::Activate(presentation, !_stricmp(name, "GreenHell"));
 #endif
     uint64_t models = (Value<uint64_t>(presentation + 0xF620) - Value<uint64_t>(presentation + 0xF618)) / 8;
     uint64_t textureBegin = Value<uint64_t>(presentation + 0x1AA68);
@@ -293,6 +293,24 @@ inline void FileChunkIndex(FH2Context* c, void* user) {
             Value<uint32_t>(c->rbp - 0x4D), reinterpret_cast<void*>(c->rsi), callers);
 }
 
+// The native operation already treats a null slot as a no-op. Give it
+// an empty slot when unload has cleared the entire table.
+inline void EmptyPresentationSlot(FH2Context* context, void*) {
+    static const uintptr_t emptySlot = 0;
+    if (context->rax) return;
+    context->rax = reinterpret_cast<uintptr_t>(&emptySlot);
+    context->rdx = 0;
+}
+inline bool InstallPresentationUnloadGuard(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
+    constexpr uintptr_t site = 0x135045e;
+    const unsigned char expected[] = {0x48,0x8b,0x0c,0xd0,0x48,0x85,0xc9,0x74,0x0e};
+    unsigned char actual[sizeof expected] = {};
+    return TrackOwnership::Read(base + site, actual, sizeof actual) &&
+        !memcmp(actual, expected, sizeof expected) &&
+        api->hook_instruction(mod, "TrackLoader guard unloaded presentation table",
+                              reinterpret_cast<void*>(base + site), EmptyPresentationSlot, nullptr);
+}
+
 inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
     auto& state = Shared();
     state.api = api;
@@ -328,6 +346,9 @@ inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
         {FileChunkIndexSiteA, "TrackLoaderCPS diag filechunk index A", FileChunkIndex, "A"},
         {FileChunkIndexSiteB, "TrackLoaderCPS diag filechunk index B", FileChunkIndex, "B"},
     };
+#ifdef TRACKLOADER_LOD_DIAGNOSTICS
+    TrackLodDiag::Install(api, mod, base);
+#endif
     unsigned installed = 0;
     for (const auto& site : sites)
         if (api->hook_instruction(mod, site.name, reinterpret_cast<void*>(base + site.rva), site.fn,
@@ -336,8 +357,5 @@ inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
         else
             Log("diag site refused: %s", site.name);
     Log("diag presentation probes registered: %u/%u", installed, static_cast<unsigned>(sizeof sites / sizeof *sites));
-#ifdef TRACKLOADER_LOD_DIAGNOSTICS
-    TrackLodDiag::Install(api, mod, base);
-#endif
 }
 }

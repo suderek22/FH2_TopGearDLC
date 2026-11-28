@@ -309,8 +309,9 @@ def set_hud_road_type(source, output, road_type, fm5_axes=False):
         positions = fm5_route_positions(positions)
     if not grid_covers(oww, positions):
         raise ValueError("Open-world waypoint grid does not cover the navigation route")
-    data = write_navw(closed_road(positions, world["stamp"], road_type))
-    validate_closed_road(read_navw(data), positions, road_type)
+    from scene_minimap import minimap_route, validate_minimap_route
+    data = write_navw(minimap_route(positions, world["stamp"], road_type=road_type))
+    validate_minimap_route(read_navw(data), positions)
     shutil.copytree(source, output)
     (output / relative / nav_path.name).write_bytes(data)
     for row in report["files"]:

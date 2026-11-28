@@ -220,9 +220,24 @@ public:
             }
             candidate.push_back({name, std::move(file), digest});
         }
-        if (candidate.empty() || (visit && candidate.size() != 5)) {
-            error = visit ? "native visit catalog must contain exactly five custom resources" : "empty media catalog";
+        if (candidate.empty() || (visit && candidate.size() != 5 && candidate.size() != 6)) {
+            error = visit ? "native visit catalog must contain five or six custom resources" : "empty media catalog";
             return false;
+        }
+        if (visit) {
+            const std::string required[] = {
+                lifecycle.FlowPath(), lifecycle.EntityPath("enter"), lifecycle.EntityPath("return"),
+                lifecycle.EntityPath("static_route"), lifecycle.EntityPath("mainland")
+            };
+            for (std::string path : required) {
+                std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) {
+                    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
+                });
+                if (!names.count(path)) {
+                    error = "native visit catalog is missing a required lifecycle resource";
+                    return false;
+                }
+            }
         }
         entries = std::move(candidate);
         return true;

@@ -21,6 +21,7 @@ struct State {
     FH2Mod* mod = nullptr;
     std::atomic<uintptr_t> presentation{0};
     std::atomic<unsigned> events{0};
+    std::atomic<bool> greenHell{false};
     std::atomic<bool> readFailure{false};
     std::atomic<ULONGLONG> entryNext[TargetCount]{};
     std::atomic<ULONGLONG> selectionNext[TargetCount][44]{};
@@ -41,23 +42,27 @@ inline void ReadFailure() {
     if (!Shared().readFailure.exchange(true))
         Log("lod-trace error: native target data could not be read; refusing this sample");
 }
-inline void Activate(uintptr_t presentation) {
+inline void Activate(uintptr_t presentation, bool greenHell) {
     auto& state = Shared();
     for (auto& next : state.entryNext) next.store(0);
     for (auto& target : state.selectionNext)
         for (auto& next : target) next.store(0);
+    state.greenHell = greenHell;
     state.presentation = presentation;
 }
 inline void Deactivate(uintptr_t presentation) {
     Shared().presentation.compare_exchange_strong(presentation, 0);
 }
 
-inline bool Target(uintptr_t descriptor, unsigned& slot) {
+inline bool Target(uintptr_t descriptor, unsigned& slot, unsigned& draw, bool allMirrorDraws = false) {
     const uintptr_t presentation = Shared().presentation.load(std::memory_order_relaxed);
     if (!presentation) return false;
     // At these verified sites the native renderer owns a live 0x100-byte descriptor.
-    unsigned draw;
     std::memcpy(&draw, reinterpret_cast<const void*>(descriptor + 0xC0), sizeof draw);
+    if (allMirrorDraws || Shared().greenHell.load(std::memory_order_relaxed)) {
+        slot = draw % TargetCount;
+        return true;
+    }
     for (slot = 0; slot < TargetCount && Targets[slot].draw != draw; ++slot) {}
     if (slot == TargetCount) return false;
     uintptr_t draws = 0;
@@ -70,8 +75,8 @@ inline bool Target(uintptr_t descriptor, unsigned& slot) {
     return model == Targets[slot].model;
 }
 inline void Entry(FH2Context* context, void*) {
-    unsigned slot;
-    if (!Target(context->rdx, slot) || !Due(Shared().entryNext[slot], GetTickCount64())) return;
+    unsigned slot, draw;
+    if (!Target(context->rdx, slot, draw) || !Due(Shared().entryNext[slot], GetTickCount64())) return;
     unsigned char descriptor[0x100];
     if (!TrackOwnership::Read(context->rdx, descriptor, sizeof descriptor)) {
         ReadFailure();
@@ -86,17 +91,17 @@ inline void Entry(FH2Context* context, void*) {
     std::memcpy(center, descriptor + 0x60, sizeof center);
     char text[512];
     std::snprintf(text, sizeof text,
-        "lod-trace entry draw=%u model=%u flags=%llx bypass=%u bands=%u/%u/%u/%u "
+        "lod-trace entry track=%s draw=%u flags=%llx bypass=%u bands=%u/%u/%u/%u "
         "obb-center=%.2f/%.2f/%.2f obb-extents=%.3f/%.3f/%.3f descriptor-flags=%02x",
-        Targets[slot].draw, Targets[slot].model, static_cast<unsigned long long>(flags),
+        Shared().greenHell.load() ? "GreenHell" : "TopGearCPS", draw, static_cast<unsigned long long>(flags),
         static_cast<unsigned>((flags >> 37) & 1), bands[0], bands[1], bands[2], bands[3],
         center[0], center[1], center[2], bounds[0], bounds[1], bounds[2], descriptor[0xC4]);
     Log(text);
 }
 inline void Selection(FH2Context* context, void* user) {
-    unsigned slot;
-    if (!Target(context->r15, slot)) return;
+    unsigned slot, draw;
     const auto pass = static_cast<unsigned>(context->rsi);
+    if (!Target(context->r15, slot, draw, pass == 17)) return;
     const bool single = user != nullptr;
     if (pass >= 22 || !Due(Shared().selectionNext[slot][pass + (single ? 22 : 0)], GetTickCount64()))
         return;
@@ -114,9 +119,9 @@ inline void Selection(FH2Context* context, void* user) {
     const auto& view = context->xmm[9].f;
     char text[320];
     std::snprintf(text, sizeof text,
-        "lod-trace selection%s draw=%u model=%u pass=%u distance=%.3f band=%d rejected=%u "
+        "lod-trace selection%s track=%s draw=%u pass=%u distance=%.3f band=%d rejected=%u "
         "view=%.1f/%.1f/%.1f scale=%.4f",
-        single ? "-single" : "", Targets[slot].draw, Targets[slot].model, pass,
+        single ? "-single" : "", Shared().greenHell.load() ? "GreenHell" : "TopGearCPS", draw, pass,
         std::sqrt(squaredDistance), band, static_cast<unsigned>(context->rax & 0xFF),
         view[0], view[1], view[2], context->xmm[10].f[0]);
     Log(text);
@@ -148,7 +153,7 @@ inline bool Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
         Log("lod-trace error: diagnostic hook registration refused");
         return false;
     }
-    Log("lod-trace enabled: log-only prop LOD probes (H posts, KA board, control sign), 5-second per-pass sampling; not an FPS benchmark");
+    Log("lod-trace enabled: Top Gear and Green Hell read-only draw sampling, including mirror pass 17");
     return true;
 }
 }

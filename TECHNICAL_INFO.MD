@@ -2044,3 +2044,21 @@ Historical checkpoint summaries and runtime experiments were used to distinguish
 failed attempts from accepted fixes. They are session-local evidence, not required
 runtime dependencies. This document and the graph contain implementation
 explanations, not copies of proprietary model/texture payloads.
+
+## 16 November 2026: platform 2.9.0 development port
+
+The sections above record the tested platform 2.8.0 development build. A separate
+source tree, `../FH2-Mod-Platform-TrackLoader-2.9.0`, ports the IslandFeatured
+tile, caption refresh, and native travel action extension onto upstream 2.9.0 /
+API 10. The paired standalone `TrackLoader.dll` now compiles against that tree,
+reports 0.7.1-beta.5, and declares platform 2.9.0. The gallery adds a yellow
+TRACKS header; thumbnail cards retain their original dark background and white
+labels for contrast. The user confirmed the 2.9.0 browser screen in game.
+
+The 2.9.0 development platform and both TrackLoader variants compiled with MSVC;
+the browser unit test passed and its generated XAML fragment parsed as XML. The
+paired `DWrite.dll`, `d3dcompiler_47.dll`, and standalone loader are distributed
+as `TrackLoader_0.7.1-beta.5_platform-2.9.0_update.zip`, applied after the
+existing Top Gear media pack. The dark card revision still needs a live visual
+check. The upstream contribution plan is in
+`PLATFORM_BROWSER_PR_PLAN.md`.

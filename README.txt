@@ -1357,8 +1357,9 @@ The inherited base route must not already contain a stock startup entity
 or FreeRoamSetupComponent. Critical resume primitives are verified as
 exact direct native behaviors (including StartDriving, NOT StartRace);
 an archive which delegates those states into career flow is rejected.
-visit-v4 contains all five resources, hashes, input archive hashes and
-explicit required runtime bindings. visit-v1/v2 use the earlier return
+visit-v4 contains the five required resources, hashes, input archive hashes
+and explicit required runtime bindings. An opt-in native race test may add
+the single allowlisted native_race entity resource. visit-v1/v2 use the earlier return
 design; visit-v3 is the initial dedicated-resume draft. Use visit-v4.
 All remain unmounted
 and first_test_ready=false. No stock archive or game folder was changed.
