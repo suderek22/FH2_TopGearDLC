@@ -30,6 +30,7 @@ struct Visit {
     bool destroyed = false;
     bool launched = false;
     bool startupLaunched = false;
+    bool usedRequestFallback = false;
     TrackOwnership::Binding transitionOwner;
     TrackOwnership::Binding startupOwner;
     std::string error;
@@ -364,6 +365,18 @@ public:
         }
         Execution scope(visit && !visit->failed ? visit : nullptr, component);
         bool result = originalLaunch(component, flow);
+#ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
+        static std::atomic<unsigned> flowSamples{0};
+        TrackLive::MapState map;
+        std::string mapError;
+        if (flow && TrackLive::CaptureMap(base, map, mapError) &&
+            (map.current == 542 || map.current == 308 || map.current >= 10000) &&
+            flowSamples.fetch_add(1, std::memory_order_relaxed) < 800) {
+            api->log(mod, ("comparison flow: " + std::string(flow) + " accepted=" +
+                std::to_string(result) + " current=" + std::to_string(map.current) +
+                " target=" + std::to_string(map.target)).c_str());
+        }
+#endif
         if (visit && !result) Fail(*visit, "native engine rejected the owned custom state machine launch");
         return result;
     }
@@ -388,7 +401,24 @@ public:
     }
     void Swap(void* behavior) {
         Visit* visit = Executing();
-        if (!visit || visit->failed) { originalSwap(behavior); return; }
+        if (!visit || visit->failed) {
+            TrackLive::MapState before;
+            std::string error;
+            const bool observe = TrackLive::CaptureMap(base, before, error) &&
+                (before.current >= 10000 || before.target >= 10000 ||
+                 before.current == 308 || before.target == 308
+#ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
+                 || before.current == 542
+#endif
+                );
+            originalSwap(behavior);
+            if (observe) {
+                api->log(mod, ("native unowned SwapTrack from " +
+                    std::to_string(before.current) + " (previous target " +
+                    std::to_string(before.target) + "): " + TrackLive::DescribeLoad(base)).c_str());
+            }
+            return;
+        }
         if (ExecutingComponent() != visit->component) {
             Fail(*visit, "native SwapTrack appeared in mainland startup rather than its transition");
             originalSwap(behavior);
@@ -402,6 +432,33 @@ public:
         TrackTarget::Scope scope(visit->target);
         originalSwap(behavior);
         std::string error;
+        if (scope.Missed() && visit->target.targetTrack == 542 && saves.Held()) {
+            TrackLive::MapState map;
+            unsigned char actual[sizeof TrackTarget::RequestBytes] = {};
+            // SwapTrack broadcasts to registered listeners. If the request listener
+            // was skipped, stage the verified return only while no swap is in flight.
+            if (TrackLive::CaptureMap(base, map, error) && map.Settled() &&
+                map.current == visit->target.sourceTrack &&
+                Read(base + TrackTarget::RequestSite, actual, sizeof actual) &&
+                !memcmp(actual, TrackTarget::RequestBytes, sizeof actual)) {
+                alignas(16) float position[4];
+                memcpy(position, visit->target.position, sizeof position);
+                using StageRequest = void (*)(void*, int, const float*, float);
+                reinterpret_cast<StageRequest>(base + TrackTarget::RequestSite)(
+                    reinterpret_cast<void*>(map.manager), visit->target.targetTrack,
+                    position, visit->target.heading);
+                TrackLive::MapState staged;
+                if (TrackLive::CaptureMap(base, staged, error) && staged.manager == map.manager &&
+                    staged.target == visit->target.targetTrack) {
+                    visit->usedRequestFallback = true;
+                    ++visit->swaps;
+                    api->log(mod, "native SwapTrack listener skipped; mainland Airport request staged");
+                    return;
+                }
+                Fail(*visit, "could not verify the staged mainland Airport request");
+                return;
+            }
+        }
         if (!scope.Complete(error) || ++visit->swaps != 1) Fail(*visit, "native visit target binding failed: " + error);
         else api->log(mod, ("native SwapTrack bound to track " + std::to_string(visit->target.targetTrack) +
                             " (unstaged descriptor track " + std::to_string(scope.ObservedTrack()) + ")").c_str());

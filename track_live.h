@@ -164,6 +164,31 @@ inline bool CaptureCar(uintptr_t base, uintptr_t car, CarState& output, std::str
     output = state;
     return true;
 }
+// RestoreCarPosition calls these routines to convert facing and apply the
+// transform to the actual player car and its physics body.
+inline bool RestoreAirportPose(uintptr_t base, const CarState& car, const CarState& airport) {
+    constexpr uintptr_t MakeRotation = 0x12518e0;
+    constexpr uintptr_t RestoreTransform = 0xf713d0;
+    const unsigned char restoreBytes[] = {
+        0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x30
+    };
+    const unsigned char rotationBytes[] = {0xc5,0xf8,0x28,0x12,0xc4,0xe3,0x69,0x40,0xc2,0x7f};
+    unsigned char actual[sizeof restoreBytes] = {};
+    if (!car.car || !TrackPose::Valid(airport.pose) ||
+        !TrackOwnership::Read(base + RestoreTransform, actual, sizeof actual) ||
+        memcmp(actual, restoreBytes, sizeof actual) ||
+        !TrackOwnership::Read(base + MakeRotation, actual, sizeof rotationBytes) ||
+        memcmp(actual, rotationBytes, sizeof rotationBytes)) return false;
+    alignas(16) const TrackPose::Pose pose = airport.pose;
+    alignas(16) float rotation[12] = {};
+    using Convert = void (*)(float*, const float*);
+    using Restore = void (*)(void*, const float*, const float*);
+    // The native conversion writes three aligned float4 basis vectors.
+    reinterpret_cast<Convert>(base + MakeRotation)(rotation, pose.facing);
+    reinterpret_cast<Restore>(base + RestoreTransform)(
+        reinterpret_cast<void*>(car.car), pose.position, rotation);
+    return true;
+}
 inline bool VerifyReturn(const CarState& departure, const CarState& current,
                          const MapState& map, std::string& error) {
     if (!departure.car || !departure.physics || !current.car || !current.physics ||
@@ -183,6 +208,9 @@ inline bool VerifyReturn(const CarState& departure, const CarState& current,
         (departure.matchFacing && facingDistance > ReturnFacingDistance * ReturnFacingDistance)) {
         error = departure.matchFacing ? "native mainland car has not reached the expected return position/facing" :
             "native mainland car has not reached the expected Airport return position";
+        error += "; live position=(" + std::to_string(current.pose.position[0]) + ", " +
+            std::to_string(current.pose.position[1]) + ", " +
+            std::to_string(current.pose.position[2]) + ")";
         return false;
     }
     return true;

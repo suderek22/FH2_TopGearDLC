@@ -5,9 +5,15 @@
 #include "track_diag.h"
 #include "track_visit.h"
 #include "track_time_weather.h"
+#ifdef TRACKLOADER_TEST_TIME_TRIAL
+#include "track_time_trial.h"
+#endif
 #include "track_pause_map.h"
 #include "track_save_sanitize.h"
 #include "track_mod_save.h"
+#include "track_bucket_list.h"
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 
 namespace TrackSession {
@@ -31,6 +37,16 @@ class Driver {
     bool trackSaving = false;
     ULONGLONG saveWait = 0;
     TrackModSave::Store modSave;
+    std::atomic<bool> bucketListProgressPending{false};
+    ULONGLONG bucketListSaveRetryAt = 0;
+#ifdef TRACKLOADER_TEST_TIME_TRIAL
+    TrackTimeTrial::Run timeTrial;
+    bool timeTrialPositionWarningLogged = false;
+    ULONGLONG timeTrialPositionLogAt = 0;
+    bool timeTrialCompletionPending = false;
+    uint64_t timeTrialElapsedMs = 0;
+    ULONGLONG timeTrialSaveRetryAt = 0;
+#endif
     TrackTimeWeather::Preset timeWeather;
     TrackTimeWeather::Snapshot originalTimeWeather;
     bool timeWeatherCaptured = false;
@@ -48,6 +64,11 @@ class Driver {
     TrackBinding::Visit entry, returned;
     std::string detail = "experimental runtime not initialized";
     std::string submissionError;
+    bool airportCorrectionAttempted = false;
+    bool airportRestoreLogged = false;
+    bool inHomespace = false;
+    ULONGLONG nextLoadObservation = 0;
+    std::string lastLoadObservation;
     static void ResetVisit(TrackBinding::Visit& visit) {
         visit.target = {};
         visit.pose = {};
@@ -60,12 +81,17 @@ class Driver {
         visit.destroyed = false;
         visit.launched = false;
         visit.startupLaunched = false;
+        visit.usedRequestFallback = false;
         visit.transitionOwner.Reset();
         visit.startupOwner.Reset();
         visit.error.clear();
     }
     static void TickCallback(void* user, void* pause, int canEnter) {
         static_cast<Driver*>(user)->Tick(pause, canEnter != 0);
+    }
+    static void BucketListProgressHook(FH2Context* context, void* user) {
+        if (context && user && TrackBucketList::IsTestChallengeCompleted(context->rdi))
+            static_cast<Driver*>(user)->bucketListProgressPending.store(true, std::memory_order_release);
     }
     static void LoadCallback(void* user) {
         auto self = static_cast<Driver*>(user);
@@ -111,6 +137,114 @@ class Driver {
             api->log(mod, ("mod save " + modSave.Path() + ": FirstVisit=1").c_str());
         else api->log(mod, ("error: mod save: " + error).c_str());
     }
+    void SaveBucketListProgress() {
+        if (!bucketListProgressPending.load(std::memory_order_acquire) || !modSave.Ready()) return;
+        const char* key = "BucketListChallenge_77_Completed";
+        if (modSave.Get(key) == "1") {
+            bucketListProgressPending.store(false, std::memory_order_release);
+            return;
+        }
+        const ULONGLONG now = GetTickCount64();
+        if (now < bucketListSaveRetryAt) return;
+        std::string error;
+        if (!modSave.Set(key, "1", error)) {
+            bucketListSaveRetryAt = now + 5000;
+            api->log(mod, ("error: mod save Bucket List completion: " + error).c_str());
+            return;
+        }
+        bucketListProgressPending.store(false, std::memory_order_release);
+        bucketListSaveRetryAt = 0;
+        api->log(mod, ("mod save " + modSave.Path() + ": " + key + "=1").c_str());
+    }
+#ifdef TRACKLOADER_TEST_TIME_TRIAL
+    void SaveTimeTrialProgress() {
+        if (!timeTrialCompletionPending || !modSave.Ready()) return;
+        const ULONGLONG now = GetTickCount64();
+        if (now < timeTrialSaveRetryAt) return;
+        std::string error;
+        if (!modSave.Set("TopGearFullCircuit_10000_Completed", "1", error) ||
+            !modSave.Set("TopGearFullCircuit_10000_LastTimeMs", std::to_string(timeTrialElapsedMs), error)) {
+            timeTrialSaveRetryAt = now + 5000;
+            api->log(mod, ("error: mod save time-trial completion: " + error).c_str());
+            return;
+        }
+        timeTrialCompletionPending = false;
+        timeTrialSaveRetryAt = 0;
+        api->log(mod, ("mod save " + modSave.Path() +
+            ": TopGearFullCircuit_10000_Completed=1, TopGearFullCircuit_10000_LastTimeMs=" +
+            std::to_string(timeTrialElapsedMs)).c_str());
+    }
+    void UpdateTimeTrial() {
+        if (track != 10000) return;
+        TrackPlayer::Car car;
+        TrackLive::CarState current;
+        std::string error;
+        if (!owners.CaptureCar(car, current, error)) {
+            timeTrial.ResetSample();
+            if (!timeTrialPositionWarningLogged) {
+                api->log(mod, ("warning: custom time-trial position unavailable: " + error).c_str());
+                timeTrialPositionWarningLogged = true;
+            }
+            return;
+        }
+        if (timeTrialPositionWarningLogged) {
+            api->log(mod, "custom time-trial position capture recovered");
+            timeTrialPositionWarningLogged = false;
+        }
+        const ULONGLONG now = GetTickCount64();
+        const auto update = timeTrial.Sample(current.pose.position[0], current.pose.position[1],
+                                             current.pose.position[2], now);
+        if (now >= timeTrialPositionLogAt) {
+            const TrackTimeTrial::Point position = {
+                current.pose.position[0], current.pose.position[1], current.pose.position[2]};
+            const char* phase = timeTrial.CurrentPhase() == TrackTimeTrial::Phase::Running ? "running" :
+                timeTrial.CurrentPhase() == TrackTimeTrial::Phase::Complete ? "complete" : "waiting";
+            const TrackTimeTrial::Point target = timeTrial.NextTarget();
+            api->log(mod, ("time-trial sample phase=" + std::string(phase) +
+                " position=(" + std::to_string(position.x) + "," + std::to_string(position.y) + "," +
+                std::to_string(position.z) + ") checkpoints=" +
+                std::to_string(timeTrial.CheckpointsPassed()) + "/" +
+                std::to_string(TrackTimeTrial::CheckpointCount()) + " next_target_distance=" +
+                std::to_string(TrackTimeTrial::Distance(position, target))).c_str());
+            timeTrialPositionLogAt = now + 10000;
+        }
+        if (update.started)
+            api->log(mod, "Top Gear time attack started; pass the ordered checkpoints to the finish");
+        if (update.checkpointPassed)
+            api->log(mod, ("Top Gear time-attack checkpoint " +
+                std::to_string(update.checkpointsPassed) + "/" +
+                std::to_string(TrackTimeTrial::CheckpointCount())).c_str());
+        if (update.completed) {
+            timeTrialElapsedMs = update.elapsedMs;
+            timeTrialCompletionPending = true;
+            api->log(mod, ("Top Gear time attack finished in " +
+                std::to_string(timeTrialElapsedMs) + " ms").c_str());
+        }
+    }
+#endif
+    bool InstallBucketListProgressHook(std::string& error) {
+        const unsigned char writerSignature[] = {
+            0x40,0x55,0x53,0x56,0x57,0x41,0x56,0x48,0x8d,0xac,0x24,0x60,0xff,0xff,0xff,0x48,0x81,0xec,0xa0,0x01,0x00,0x00
+        };
+        const unsigned char updateSiteSignature[] = {0x90,0x48,0x8b,0x8d,0xd8,0x00,0x00,0x00};
+        unsigned char actualWriter[sizeof writerSignature] = {};
+        unsigned char actualSite[sizeof updateSiteSignature] = {};
+        if (!TrackOwnership::Read(base + 0x4431f0, actualWriter, sizeof actualWriter) ||
+            memcmp(actualWriter, writerSignature, sizeof actualWriter) ||
+            !TrackOwnership::Read(base + TrackBucketList::ProgressUpdateSite, actualSite, sizeof actualSite) ||
+            memcmp(actualSite, updateSiteSignature, sizeof actualSite)) {
+            error = "native Bucket List progress writer signature is unsupported";
+            return false;
+        }
+        if (!api->hook_instruction ||
+            !api->hook_instruction(mod, "TrackLoaderCPS Bucket List custom-save mirror",
+                reinterpret_cast<void*>(base + TrackBucketList::ProgressUpdateSite),
+                BucketListProgressHook, this)) {
+            error = "native Bucket List progress hook was refused";
+            return false;
+        }
+        return true;
+    }
     bool GameplayReady(void* pause) const {
         return pause && reinterpret_cast<bool(*)(void*)>(base + 0x963560)(pause);
     }
@@ -120,7 +254,7 @@ class Driver {
         pauseMapTried = true;
         std::string error;
         if (pauseSwap.Apply(base, pauseMap, error)) {
-            TrackPauseMap::Hooks::Activate(pauseMap.size, pauseMap.offsetX, pauseMap.offsetZ);
+            TrackPauseMap::Hooks::Activate(pauseMap.size, pauseMap.offsetX, pauseMap.offsetZ, pauseMap.zoomNearFraction);
             api->log(mod, ("track " + std::to_string(track) + ": pause map background active").c_str());
         } else
             api->log(mod, ("error: pause map background unavailable: " + error).c_str());
@@ -145,6 +279,10 @@ class Driver {
     void Tick(void* pause, bool canEnter) {
         std::lock_guard<std::mutex> lock(mutex);
         if (state == State::Unavailable || state == State::Failed) return;
+        SaveBucketListProgress();
+#ifdef TRACKLOADER_TEST_TIME_TRIAL
+        SaveTimeTrialProgress();
+#endif
         std::string error;
         if (state == State::Ready) {
             if (!request) return;
@@ -232,6 +370,36 @@ class Driver {
         TrackLive::MapState map;
         if (!TrackLive::CaptureMap(base, map, error)) { Fail(error); return; }
         if (state == State::Driving) {
+            const auto now = GetTickCount64();
+            if (now >= nextLoadObservation) {
+                nextLoadObservation = now + 1000;
+                std::string load = TrackLive::DescribeLoad(base);
+                load += GameplayReady(pause) ? "; gameplay ready" : "; gameplay not ready";
+                if (load != lastLoadObservation) {
+                    api->log(mod, ("custom visit load state: " + load).c_str());
+                    lastLoadObservation = std::move(load);
+                }
+            }
+            constexpr int AutoshowHomespace = 308;
+            // Autoshow owns the temporary HomeSpace02 swap. Keep the custom visit
+            // held and resume our free-roam updates only after it comes back.
+            if ((map.current == track || map.current == AutoshowHomespace) &&
+                (map.target == AutoshowHomespace ||
+                 (map.current == AutoshowHomespace && map.target == track))) {
+                if (!inHomespace) {
+                    inHomespace = true;
+                    saves.PassThrough(false);
+                    RestorePauseMap();
+                    pauseMapTried = false;
+                    api->log(mod, "custom visit suspended for native HomeSpace02");
+                }
+                return;
+            }
+            if (inHomespace && map.Settled() && map.current == track) {
+                inHomespace = false;
+                saves.PassThrough(trackSaving);
+                api->log(mod, "custom visit resumed after native HomeSpace02");
+            }
             if (!map.Settled() || map.current != track) {
                 std::string message = "native custom map changed outside the owned visit";
                 if (timeWeatherApplied && map.Settled() && map.current == 542) {
@@ -246,6 +414,9 @@ class Driver {
                 Fail(message);
                 return;
             }
+#ifdef TRACKLOADER_TEST_TIME_TRIAL
+            UpdateTimeTrial();
+#endif
             if (timeWeather.enabled) {
                 if (!timeWeatherCaptured) {
                     Fail("time/weather preset has no captured mainland state");
@@ -296,6 +467,8 @@ class Driver {
             returned.pose = mainlandArrival.pose;
             returned.lifecycle = lifecycle;
             returned.profile = owners.ProfileAddress();
+            airportCorrectionAttempted = false;
+            airportRestoreLogged = false;
             state = State::Returning;
             detail = "native mainland transition and pose restoration pending";
             Dispatch(returned);
@@ -306,6 +479,23 @@ class Driver {
                  " launched=" + std::to_string(visit.launched) + " swaps=" + std::to_string(visit.swaps) +
                  " restores=" + std::to_string(visit.restores) + ")");
             return;
+        }
+        if (state == State::Returning && visit.restores == 1 && !airportRestoreLogged) {
+            airportRestoreLogged = true;
+            TrackPlayer::Car restoredCar;
+            TrackLive::CarState restored;
+            std::string poseError;
+            if (owners.CaptureCar(restoredCar, restored, poseError)) {
+                const auto& live = restored.pose.position;
+                const auto& requested = returned.pose.position;
+                api->log(mod, ("Airport restore: live position=(" +
+                    std::to_string(live[0]) + ", " + std::to_string(live[1]) + ", " +
+                    std::to_string(live[2]) + "); requested=(" +
+                    std::to_string(requested[0]) + ", " + std::to_string(requested[1]) + ", " +
+                    std::to_string(requested[2]) + ")").c_str());
+            } else {
+                api->log(mod, ("Airport restore: live position unavailable: " + poseError).c_str());
+            }
         }
         if (!map.Settled() || map.current != visit.target.targetTrack ||
             !visit.launched || visit.swaps != 1 || visit.restores != 1 || !GameplayReady(pause)) return;
@@ -318,6 +508,15 @@ class Driver {
             state = State::Driving;
             detail = "native custom map/car/flow ready; rendering and driving require in-game observation";
             api->log(mod, ("track " + std::to_string(track) + ": " + detail).c_str());
+#ifdef TRACKLOADER_TEST_TIME_TRIAL
+            if (track == 10000) {
+                timeTrial.Reset();
+                timeTrialPositionWarningLogged = false;
+                timeTrialPositionLogAt = 0;
+                api->log(mod, ("Top Gear full-circuit time attack armed: start/finish at the native route start; " +
+                    std::to_string(TrackTimeTrial::CheckpointCount()) + " ordered checkpoints; zero AI").c_str());
+            }
+#endif
             MarkVisited();
             if (trackSaving) {
                 saves.PassThrough(true);
@@ -326,6 +525,21 @@ class Driver {
                     std::to_string(TrackSaveSanitize::Track()) + ")").c_str());
             }
         } else {
+            if (returned.usedRequestFallback && !airportCorrectionAttempted &&
+                !TrackLive::VerifyReturn(mainlandArrival, current, map, error) &&
+                bridge.ReturnComplete(returned, error) && saves.Held()) {
+                airportCorrectionAttempted = true;
+                const auto& position = current.pose.position;
+                api->log(mod, ("Airport recovery: observed player position (" +
+                    std::to_string(position[0]) + ", " + std::to_string(position[1]) + ", " +
+                    std::to_string(position[2]) + ")").c_str());
+                if (TrackLive::RestoreAirportPose(base, current, mainlandArrival)) {
+                    detail = "Airport recovery pose applied; awaiting live verification";
+                    api->log(mod, detail.c_str());
+                    return;
+                }
+                api->log(mod, "Airport recovery native pose routine unavailable");
+            }
             if (timeWeatherApplied) {
                 if (!TrackTimeWeather::Restore(base, originalTimeWeather, error)) {
                     detail = "time/weather restoration failed after mainland arrival: " + error;
@@ -393,6 +607,9 @@ public:
             Fail(error);
             return false;
         }
+        std::string bucketListError;
+        if (!InstallBucketListProgressHook(bucketListError))
+            api->log(mod, ("warning: custom Bucket List progress mirror unavailable: " + bucketListError).c_str());
         if (!owners.Initialize(base, error) || !loader.Initialize(base, error) ||
             !flows.Initialize(base, error) ||
             !bridge.SetGroupPreparation(PrepareGroupCallback, this, error) ||
@@ -418,6 +635,8 @@ public:
             if (deferredHooks || !api || !bridge.SessionProtectionActive()) return;
             deferredHooks = true;
         }
+        if (!TrackDiag::InstallPresentationUnloadGuard(api, mod, base))
+            api->log(mod, "warning: unloaded presentation table guard registration failed");
         TrackDiag::Install(api, mod, base);
         TrackPauseMap::Hooks::Install(api, mod, base);
         if (!api->enable_hooks(mod, nullptr))
@@ -442,7 +661,15 @@ public:
         lifecycle = names;
         saveDuringVisit = saveDuringTrackVisit;
         restoreSaving = restoreSavingOnReturn || saveDuringVisit;
-        TrackVisit::Client client{sizeof client, this, TickCallback};
+        TrackVisit::Client client{sizeof client, this, TickCallback
+#ifdef TRACKLOADER_STANDALONE
+            , [](void* user) {
+                const auto self = static_cast<Driver*>(user);
+                std::lock_guard<std::mutex> lock(self->mutex);
+                return self->state == State::Driving;
+            }
+#endif
+        };
         char message[512] = {};
         if (!cooperation->attach(&client, message, sizeof message)) {
             error = message;
@@ -471,7 +698,7 @@ public:
     }
     bool Queue(bool returning, std::string& error) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (request || state != (returning ? State::Driving : State::Ready)) {
+        if (request || inHomespace || state != (returning ? State::Driving : State::Ready)) {
             error = "experimental command refused: " + detail;
             return false;
         }
@@ -494,6 +721,9 @@ public:
         saveDuringVisit = saveDuringTrackVisit;
         restoreSaving = restoreSavingOnReturn || saveDuringVisit;
         timeWeather = preset;
+        inHomespace = false;
+        nextLoadObservation = 0;
+        lastLoadObservation.clear();
         pauseMap = pause;
         pauseMapTried = false;
         request = 1;
@@ -505,7 +735,7 @@ public:
     }
     bool InCustomTrack() const {
         std::lock_guard<std::mutex> lock(mutex);
-        return state == State::Driving;
+        return state == State::Driving && !inHomespace;
     }
 };
 }

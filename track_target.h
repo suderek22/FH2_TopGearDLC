@@ -6,6 +6,12 @@
 #include <string>
 
 namespace TrackTarget {
+// The native SwapTrack listener ends by staging these same arguments.
+constexpr uintptr_t RequestSite = 0xfdbde0;
+constexpr unsigned char RequestBytes[] = {
+    0x89, 0x51, 0x0c, 0xc4, 0xc1, 0x78, 0x28, 0x00, 0xc5,
+    0xfa, 0x11, 0x59, 0x30, 0xc5, 0xf8, 0x29, 0x41, 0x20, 0xc3
+};
 constexpr uintptr_t PreparationSite = 0x939410;
 constexpr unsigned char PreparationBytes[] = {0x48, 0x8b, 0x0d, 0x49, 0x26, 0xb7, 0x02};
 struct Request {
@@ -64,6 +70,7 @@ public:
     }
     ~Scope() { if (entered) Current() = nullptr; }
     bool Entered() const { return entered; }
+    bool Missed() const { return entered && !state.rejected && state.applied == 0; }
     int32_t ObservedTrack() const { return state.observedTrack; }
     bool Complete(std::string& error) const {
         if (!entered) error = "invalid or nested native track preparation";

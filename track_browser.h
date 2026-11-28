@@ -67,7 +67,12 @@ inline std::string Help() {
         " local:ControllerButtonPanel.YDescription=\"Return to mainland Airport\" />";
 }
 inline std::string Content(const std::vector<Item>& items) {
-    std::string result = "<Grid Width=\"1500\" Height=\"710\" HorizontalAlignment=\"Center\">";
+    std::string result =
+        "<Grid Width=\"1500\" Height=\"800\" HorizontalAlignment=\"Center\">"
+        "<Border HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Width=\"205\" Height=\"76\" Background=\"#FFFFFF33\">"
+        "<local:FZTextBlock Text=\"TRACKS\" FontSize=\"42\" FontWeight=\"Bold\" Color=\"#FF171717\""
+        " HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" />"
+        "</Border><Grid Height=\"710\" VerticalAlignment=\"Bottom\">";
     for (size_t i = 0; i < items.size(); ++i) {
         const auto& item = items[i];
         result += "<Grid" + Visible(0, static_cast<int>(i)) + " VerticalAlignment=\"Top\" Height=\"385\">"
@@ -104,7 +109,7 @@ inline std::string Content(const std::vector<Item>& items) {
         Text("Travel unavailable. Return to Airport first, or wait for settled free roam. See platform log.", 21) + "</Border>"
         "<Border Background=\"#EE171717\" Padding=\"14,8\"" + Visible(2, 3) + ">" +
         Text("This track is not available for travel. See its details and the platform log.", 21) + "</Border>"
-        "</StackPanel></Grid>";
+        "</StackPanel></Grid></Grid>";
     return result;
 }
 }

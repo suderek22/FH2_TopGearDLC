@@ -1,0 +1,830 @@
+diff --git a/docs/api.md b/docs/api.md
+index 5ebee78..5ac257c 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -15,6 +15,7 @@
+ | 9 | 2.8 | title-screen entries, choice rows, online play (FH2MP), sessions, save snapshots, hotkeys, commands, crash-dump memory |
+ | 10 | 2.9 | text in the game's language, translations, and the UI templates (pop-ups, tips, message boxes, UI sounds and page help) |
+ | 11 | 2.9.1 | page texts: a mod's text in one of the game's own pages |
++| 12 | next release | an optional featured tile page, its caption callback, and native page exit actions |
+ 
+ API 10 only adds members at the end, so a mod built for API 9 or older loads on platform 2.9.0 without a rebuild. A few rules did change in 2.9.0 for every mod: `set_file` refuses the platform's own UI files ([set_file](#set_file-and-clear_file-api-2)), a mod that shouldn't run online is stopped when FH2MP turns out to be online after the mods started ([Online play](#online-play-api-9)), and pop-ups and tips need declaring ([ui_uses](#ui_status-and-ui_uses)).
+ 
+@@ -454,10 +455,11 @@
+     const char* title;             /* "Achievements" (shown in capitals) */
+     const char* label;             /* the row on your mod's page that opens it; NULL = the title */
+     const char* description;       /* that row's description; may be NULL */
+-    const char* tile;              /* a pause-menu tile that opens it: "Achievements", or NULL */
++    const char* tile;              /* "Achievements", "IslandFeatured" (API 12), or NULL */
+     FH2PageOpenFn on_open;         /* void (*)(void* user, const char* page_key); may be NULL */
+     FH2PageSelectFn on_select;     /* void (*)(void* user, const char* page_key, const char* row_key); may be NULL */
+     void* user;
++    /* API 8+ trailing fields are shown in the sections below. */
+ } FH2Page;
+ 
+ typedef struct FH2PageRow {
+@@ -474,7 +476,7 @@
+ 
+ A page is a list of your own in the game's menus, laid out like your mod's page: each row has a label on the left and a value on the right, and the selected row's description shows beside the list, with your footer line at the bottom of it. It's for showing things (stats, a collection, what your mod has found) and, with `on_select`, for simple menus where A on a row does something.
+ 
+-Your mod's own page under Pause > MODS > YOUR MODS gets a row for each of your pages (`label`, with `description` beside it and the value "Open"), and A on it shows the page; B goes back. A page can also take over a pause-menu tile that does nothing on PC. For now that's `"Achievements"`, the tile on the PROGRESS tab and the one on the PORSCHE tab, which on Xbox opened the console's achievements app. Only one mod can have a tile; a second one is told so in the log, and its page is still on its mod's page.
++Your mod's own page under Pause > MODS > YOUR MODS gets a row for each of your pages (`label`, with `description` beside it and the value "Open"), and A on it shows the page; B goes back. A page can also take over a pause-menu tile. `"Achievements"` owns the tile on the PROGRESS and PORSCHE tabs. API 12 also accepts `"IslandFeatured"` for the PORSCHE tab's featured tile. Only one mod can have a tile; a second one is told so in the log, and its page is still on its mod's page.
+ 
+ Add pages from `fh2mod_init`. `add_page` returns 1, or 0 with the reason in the log. Pages are written when every mod's `fh2mod_init` has returned, and a page added later only shows from the next launch.
+ 
+@@ -614,6 +616,45 @@
+ 
+ The game's XAML reader isn't forgiving: a page it can't read can take the game down when it opens. Base your XAML on the game's own pages, change a little at a time, and check every `StaticResource` you use exists. The Achievements mod's page (`src/ui.cpp` in its repo) is a complete example.
+ 
++### Featured tile and page exits (API 12)
++
++Set `FH2Page.tile = "IslandFeatured"` to put a mod's page on the PORSCHE tab's featured tile. The platform keeps the game's live tile and handlers, hides that control while your page owns the tile, and adds an ordinary button in its navigation cell. Your page remains available under YOUR MODS. The featured button can open a page even when the island DLC is not installed; native island travel still checks availability.
++
++The optional fields below follow `on_slot` at the end of `FH2Page`. Set `size = sizeof(FH2Page)`. An older mod with a smaller descriptor is accepted and its missing fields default to null.
++
++```c
++const char* tab_title; /* parent tab caption; NULL keeps the game's caption */
++const char* (*tile_title)(void* user, const char* page_key);
++FH2PageButtonFn on_tile;
++```
++
++`tab_title` is copied when the page is registered. `tile_title` is called on the game's UI thread when the pause menu is wired; its returned UTF-8 string is copied immediately. A null callback or result uses the page title. `set_page_tile_text` controls the tile's smaller line. The platform refreshes named text controls when the pause menu is reused, including after leaving the page, so the visible caption follows a changed `tile_title` result. Do not retain native UI pointers or call the game's functions from these callbacks.
++
++Pressing A on the featured button calls `on_tile(user, page_key, FH2_BUTTON_A)` first. `FH2_PAGE_IGNORED` opens your page; `FH2_PAGE_HANDLED` stays on the pause menu. The same callback may return a page exit action below. Without `on_tile`, A opens your page. On a page of your own design, `on_button` can also return these actions:
++
++| Result | Effect |
++|---|---|
++| `FH2_PAGE_RESUME` | Close the custom page, if open, and the pause menu using the game's Back flow. Queue any mod-owned free-roam work before returning this. |
++| `FH2_PAGE_ISLAND` | Enter the island through native travel, retaining the game's entitlement and install checks. |
++| `FH2_PAGE_MAINLAND` | Return from the island through native travel, with the game's normal destination. |
++
++The two stock travel actions require an `IslandFeatured` owner. Check the current map and settled free roam before returning one. The platform does not implement custom-map travel; a mod queues its own transition and returns `FH2_PAGE_RESUME` to leave the menus. Keep callbacks short. This interface is for an in-game XAML page, not an embedded external web browser.
++
++For a track gallery, register a page in `fh2mod_init` and supply its XAML through `set_page_xaml`:
++
++```c
++FH2Page page = {0};
++page.size = sizeof page;
++page.key = "Tracks";
++page.title = "Tracks";
++page.tile = "IslandFeatured";
++page.tab_title = "DLC";
++page.on_tile = tracks_tile_button;   /* return IGNORED to open the gallery */
++page.on_button = tracks_page_button; /* queue a track, then return RESUME */
++api->add_page(mod, &page);
++api->set_page_xaml(mod, "Tracks", resources, content, help);
++```
++
+ ## Title-screen entries (API 9)
+ 
+ ```c
+diff --git a/include/fh2mod.h b/include/fh2mod.h
+index c8cc9a6..a11570c 100644
+--- a/include/fh2mod.h
++++ b/include/fh2mod.h
+@@ -33,7 +33,7 @@
+ extern "C" {
+ #endif
+ 
+-#define FH2MOD_API_VERSION 11
++#define FH2MOD_API_VERSION 12
+ 
+ #ifdef __cplusplus
+ #define FH2MOD_EXPORT extern "C" __declspec(dllexport)
+@@ -902,6 +902,10 @@
+ #define FH2_PAGE_HANDLED        1   /* nothing else happens */
+ #define FH2_PAGE_HANDLED_SELECT 2   /* and the menus' select sound plays */
+ #define FH2_PAGE_HANDLED_BACK   3   /* and the menus' back sound plays */
++/* API 12: close a custom page and pause menu using the game's Back flow. */
++#define FH2_PAGE_RESUME         4
++#define FH2_PAGE_ISLAND         5   /* native island travel, with the game's eligibility checks */
++#define FH2_PAGE_MAINLAND       6   /* native mainland travel; no position override */
+ #define FH2_PAGE_SLOTS 16
+ 
+ struct FH2Page {
+@@ -910,9 +914,9 @@
+     const char* title;             /* the page's title, UTF-8: "Achievements" (shown in capitals) */
+     const char* label;             /* the row on your mod's page that opens it; NULL = the title */
+     const char* description;       /* that row's description; may be NULL */
+-    /* A pause-menu tile that opens this page instead of what it did on Xbox:
+-       "Achievements" (the tile on the pause menu's PROGRESS tab and on its
+-       PORSCHE tab). One mod per tile. NULL for none. */
++    /* A pause-menu tile that opens this page: "Achievements" (PROGRESS and
++       PORSCHE tabs) or "IslandFeatured" (PORSCHE tab's featured tile).
++       One mod per tile. NULL for none. */
+     const char* tile;
+     FH2PageOpenFn on_open;         /* may be NULL */
+     FH2PageSelectFn on_select;     /* may be NULL: A then does nothing on the page */
+@@ -920,6 +924,15 @@
+     /* Pages of your own design (set_page_xaml). Both may be NULL. */
+     FH2PageButtonFn on_button;
+     FH2PageSlotFn on_slot;
++    /* API 12: optional caption of the parent tab when tile is IslandFeatured.
++       NULL preserves the game's caption. Copied at init. */
++    const char* tab_title;
++    /* API 12: queried when wiring the pause menu; copied immediately.
++       NULL callback/result uses title. Do not retain native UI objects. */
++    const char* (*tile_title)(void* user, const char* page_key);
++    /* Called before opening the IslandFeatured page. IGNORED opens the page;
++       HANDLED stays on pause; RESUME/ISLAND/MAINLAND leave through stateflow. */
++    FH2PageButtonFn on_tile;
+ };
+ 
+ /* Title-screen entries (API 9). Called on the game's UI thread when the
+diff --git a/src/platform.cpp b/src/platform.cpp
+index fd38218..aafb9b4 100644
+--- a/src/platform.cpp
++++ b/src/platform.cpp
+@@ -1535,6 +1535,7 @@
+         }
+     }).detach();
+ 
++    settings_prepare(&g_api);
+     for (const auto& l : loaded) {
+         auto init = reinterpret_cast<FH2ModInitFn>(GetProcAddress(l.mod, "fh2mod_init"));
+         if (!init) {
+diff --git a/src/platform.hpp b/src/platform.hpp
+index 04bdeea..9b2732e 100644
+--- a/src/platform.hpp
++++ b/src/platform.hpp
+@@ -329,6 +329,7 @@
+ int title_add(FH2Mod* mod, const FH2TitleEntry* entry);
+ const char* title_started_by(FH2Mod* mod);
+ // After every fh2mod_init: writes the pages and hooks the game if any mod added a row.
++void settings_prepare(const FH2ModApi* api);
+ void settings_start(const FH2ModApi* api);
+ 
+ // The MODS tab (platform 2.5.0): every mod in fh2-mods, loaded or turned off there.
+diff --git a/src/settings.cpp b/src/settings.cpp
+index 7c79105..eae5523 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -153,6 +153,10 @@
+     std::string xaml_written;        // the content as last written (what's on screen)
+     std::array<std::atomic<int>, FH2_PAGE_SLOTS> slots{};
+     std::string tile_text;           // on its tile (set_page_tile_text)
++    std::string tab_title;
++    decltype(FH2Page::tile_title) tile_title = nullptr;
++    FH2PageButtonFn on_tile = nullptr;
++    std::string tile_heading;
+     uint32_t tile_back = 0, tile_fore = 0;   // its tile's colours, 0xAARRGGBB; 0 the game's (set_page_tile_colors)
+     // API 10: its help bar (set_page_help: the prompts accepted; none = the platform's own) and its hint line
+     // (set_page_hints' texts, and show_page_hint's choice: -1 for none, and its FH2_HINT_ kind)
+@@ -172,11 +176,13 @@
+     const char* name;
+     uintptr_t calls[2];              // the CALL instructions (rva)
+     const char* buttons[2];          // the tiles in A_PauseMenu.xaml
++    bool featured = false;         // platform-owned button beside a hidden native live tile
+ };
+ constexpr GameTile kTiles[] = {
+     // PART_Button_Achievements (0x140DBD610, on the PROGRESS tab) and the PORSCHE tab's
+     // PART_Button_Panama_Achievements (0x140DBF150, which first checks the tile has the focus)
+     {"Achievements", {0x0DBD635, 0x0DBF185}, {"PART_Button_Achievements", "PART_Button_Panama_Achievements"}},
++    {"IslandFeatured", {}, {"PART_Button_IslandFeatureTile", nullptr}, true},
+ };
+ // Where the player finds each tile, for the row of a page that's only on its tile: whole sentences, so each
+ // language words them its own way, with the tabs' and the tile's names as the game shows them there.
+@@ -316,7 +322,8 @@
+ }
+ 
+ void** __cdecl row_get(void** out, void* desc, void*) {
+-    Row* r = row_by_desc(desc);
++    Row* r;
++    { std::scoped_lock lk{g_mu}; r = row_by_desc(desc); }
+     *out   = nullptr;
+     if (r && r->slider) {
+         float f = r->fvalue.load();
+@@ -400,7 +407,8 @@
+ }
+ 
+ void __cdecl row_set(void* desc, void* obj, uint8_t* value) {
+-    Row* r = row_by_desc(desc);
++    Row* r;
++    { std::scoped_lock lk{g_mu}; r = row_by_desc(desc); }
+     if (!r || !value || !readable(value + 0x28, 4)) return;
+     if (r->slider) return slider_set(r, obj, value);
+     const int v   = *reinterpret_cast<int*>(value + 0x28);
+@@ -647,12 +655,13 @@
+ struct TileLook {
+     std::string text;
+     uint32_t back = 0, fore = 0;
++    std::string heading;
+ };
+ TileLook tile_look(std::size_t t) {
+     std::scoped_lock lk{g_mu};
+     const int j = t < kTileCount ? g_tile_page[t] : -1;
+     if (j < 0) return {};
+-    return {g_pages[j].tile_text, g_pages[j].tile_back, g_pages[j].tile_fore};
++    return {g_pages[j].tile_text, g_pages[j].tile_back, g_pages[j].tile_fore, g_pages[j].tile_heading};
+ }
+ uint32_t tile_color(int prop, const TileLook& l) {
+     switch (prop) {
+@@ -1210,7 +1219,8 @@
+     if (std::wcsncmp(n, L"FH2Mod_Slot_", 12) == 0) return slot_descriptor(n);
+     if (std::wcsncmp(n, L"FH2Mod_Hud_", 11) == 0) return hud_layer_find(n);
+     if (std::wcsncmp(n, L"FH2Mod_Text_", 12) == 0) return page_text_descriptor(n);
+-    Row* r = row_by_prop(n);
++    Row* r;
++    { std::scoped_lock lk{g_mu}; r = row_by_prop(n); }
+     return r ? descriptor_for(r) : nullptr;
+ }
+ 
+@@ -3499,7 +3509,9 @@
+ // with one more line, the Tag, in the pause menu's own style for the club tile's member count,
+ // and the background, title, line and icon colours bound to the page's FH2Mod_Tile..._<t>
+ // (unset, they're the game's own). Only tiles a mod's page has get it.
+-std::string tile_template_key(std::size_t t) { return "FH2Mod_Template_IconTile_" + std::to_string(t); }
++std::string tile_template_key(std::size_t t) {
++    return std::string(kTiles[t].featured ? "FH2Mod_Template_FeaturedTile_" : "FH2Mod_Template_IconTile_") + std::to_string(t);
++}
+ std::string icon_tile_text_template(std::size_t t) {
+     const std::string n = std::to_string(t);
+     auto bind = [&](const char* prop) {
+@@ -3534,16 +3546,37 @@
+ bool add_tile_text(std::string& page, const char* button, std::size_t t) {
+     const std::size_t named = page.find(std::string("x:Name=\"") + button + "\"");
+     if (named == std::string::npos) return false;
+-    const std::size_t a = page.rfind("<Button", named), b = page.find("/>", named);
++    const std::size_t a = page.rfind(kTiles[t].featured ? "<local:IslandFeaturedLiveTile" : "<Button", named),
++        b = page.find("/>", named);
+     if (a == std::string::npos || b == std::string::npos) return false;
+     std::string el = page.substr(a, b - a);
+-    const std::string from = "Template=\"{StaticResource A_ControlTemplate_IconTile}\"";
++    const std::string from = kTiles[t].featured ? "Template=\"{StaticResource A_ControlTemplate_FeaturedTile}\"" :
++        "Template=\"{StaticResource A_ControlTemplate_IconTile}\"";
+     const std::size_t at   = el.find(from);
+     if (at == std::string::npos || el.find("Tag=") != std::string::npos) return false;
+-    el.replace(at, from.size(), "Template=\"{StaticResource " + tile_template_key(t) + "}\"\r\n                                Tag=\"{Binding FH2Mod_TileText_" +
+-                                    std::to_string(t) + ", RelativeSource={RelativeSource AncestorType=Page, Mode=FindAncestor}}\"");
++    el.replace(at, from.size(), "Template=\"{StaticResource " + tile_template_key(t) + "}\"" +
++        (kTiles[t].featured ? "" : "\r\n                                Tag=\"{Binding FH2Mod_TileText_" +
++            std::to_string(t) + ", RelativeSource={RelativeSource AncestorType=Page, Mode=FindAncestor}}\""));
++    if (kTiles[t].featured) {
++        std::string native = page.substr(a, b - a);
++        native += " Visibility=\"Collapsed\" />\r\n";
++        const std::string type = "<local:IslandFeaturedLiveTile";
++        el.replace(0, type.size(), "<Button");
++        const std::string oldName = std::string("x:Name=\"") + button + "\"";
++        el.replace(el.find(oldName), oldName.size(), "x:Name=\"PART_Button_FH2Mod_IslandFeatured\"");
++        el = native + el;
++    }
+     page.replace(a, b - a, el);
+     return true;
++}
++
++std::string featured_tile_text_template(std::size_t t) {
++    return "<ControlTemplate x:Key=\"" + tile_template_key(t) + "\" TargetType=\"{x:Type Button}\">"
++        "<Grid>"
++        "<local:FZMaterial Style=\"{StaticResource A_Style_FZMaterial_TileBackground}\" />"
++        "<ContentPresenter HorizontalAlignment=\"Stretch\" VerticalAlignment=\"Stretch\" />"
++        "<local:FZMaterial Style=\"{StaticResource A_Style_FZMaterial_TileSelectionBar}\" />"
++        "</Grid></ControlTemplate>";
+ }
+ 
+ // ---- the Exit Game tile (platform 2.9.0) ---------------------------------------------------
+@@ -3719,17 +3752,49 @@
+     // the tiles mods' pages have: their text (the template goes in after the club tile's style)
+     if (page.find("x:Key=\"A_Style_FZTextBlock_TileClubMemberCount\"") < page.find(items_at))
+         for (std::size_t t = 0; t < kTileCount; ++t) {
++            std::string title, tileText;
+             {
+                 std::scoped_lock lk{g_mu};
+                 if (g_tile_page[t] < 0) continue;
++                title = g_pages[g_tile_page[t]].title;
++                tileText = g_pages[g_tile_page[t]].tile_text;
++            }
++            std::string texture = kTiles[t].featured ? featured_tile_text_template(t) : icon_tile_text_template(t);
++            if (texture.empty()) {
++                slog(std::string(kTiles[t].name) + " template doesn't look as expected; retaining native artwork");
++                continue;
+             }
+             bool any = false;
+-            for (const char* b : kTiles[t].buttons)
++            for (const char* b : kTiles[t].buttons) {
++                if (!b) continue;
+                 if (add_tile_text(page, b, t)) any = true;
+                 else slog(std::string(b) + " doesn't look as expected; it shows no text or colours");
+-            if (any) res += icon_tile_text_template(t);
++            }
++            if (any && kTiles[t].featured) {
++                const std::string name = "x:Name=\"PART_Button_FH2Mod_IslandFeatured\"";
++                const auto at = page.find(name);
++                const auto end = page.find("/>", at);
++                page.replace(end, 2,
++                    "><Grid Margin=\"{StaticResource A_Thickness_TilePadding}\" IsHitTestVisible=\"False\">"
++                    "<local:FZTextBlock x:Name=\"PART_Text_FH2Mod_FeaturedHeading\" Text=\"" + xml_escape(title) +
++                    "\" Style=\"{StaticResource A_Style_FZTextBlock_TileTitle}\" Color=\"{StaticResource A_Color_Tile_Title}\" TextWrapping=\"Wrap\" />"
++                    "<local:FZTextBlock x:Name=\"PART_Text_FH2Mod_FeaturedCount\" Text=\"" + xml_escape(tileText) +
++                    "\" Style=\"{StaticResource A_Style_FZTextBlock_TileClubMemberCount}\" />"
++                    "</Grid></Button>");
++            }
++            if (any) res += texture;
+         }
+     page.insert(page.find(items_at) + items_at.size(), res);
++    {
++        std::scoped_lock lk{g_mu};
++        const int j = g_tile_page[1];
++        if (j >= 0 && !g_pages[j].tab_title.empty()) {
++            const std::string island = "Content=\"{local:Loc TheIsland.IDS_PauseMenu_CatTitle_Island}\"";
++            const auto at = page.find(island);
++            if (at == std::string::npos) slog("IslandFeatured parent tab doesn't look as expected; keeping its caption");
++            else page.replace(at, island.size(), "Content=\"" + xml_escape(g_pages[j].tab_title) + "\"");
++        }
++    }
+     const std::size_t tab_at = page.find(tab);
+     page.replace(tab_at, tab.size(), "Content=\"MODS\"");
+     if (const std::size_t b = page.find(badge); b != std::string::npos)
+@@ -3756,6 +3821,44 @@
+                    "      <exit id=\"back\" target=\"pause_menu.enterback\" />\r\n"
+                    "    </node>\r\n\r\n    ");
+     flow.replace(e, exit.size(), "<exit id=\"car_packs\" target=\"_fh2mod_page\" />");
++    bool featured = false;
++    {
++        std::scoped_lock lk{g_mu};
++        featured = g_tile_page[1] >= 0;
++    }
++    if (!featured)
++        return set_file(&g_owner_mod, "stateflow/pause.xml", flow.data(), flow.size()) != 0;
++    const auto menu = flow.find("<node id=\"pause_menu\"");
++    const auto menuEnd = flow.find("</node>", menu);
++    if (menu == std::string::npos || menuEnd == std::string::npos) {
++        slog("pause-menu native action exits unavailable");
++        return false;
++    }
++    // The MODS tab replaces Expansion Packs with Get Mods, whose handler opens
++    // the mod site. Its native event-only handler is available for stock travel.
++    const std::string expansion = "<exit id=\"expansion_packs\" target=\"_marketplace_expansion_pack\" />";
++    const auto expansionAt = flow.find(expansion, menu);
++    if (expansionAt == std::string::npos || expansionAt >= menuEnd) {
++        slog("native Expansion Packs transition unavailable; featured-tile travel not installed");
++        return false;
++    }
++    flow.replace(expansionAt, expansion.size(), "<exit id=\"expansion_packs\" target=\"_fh2mod_native_travel\" />");
++    const auto parentEnd = flow.find("</state>", menu);
++    if (parentEnd == std::string::npos) {
++        slog("pause-menu parent state unavailable; featured-tile travel not installed");
++        return false;
++    }
++    flow.insert(parentEnd,
++        "<node id=\"_fh2mod_native_travel\" state=\"track_swap.switch_on_active_track\">"
++        "<exit id=\"mainland\" target=\"_fh2mod_island\" /><exit id=\"island\" target=\"_fh2mod_mainland\" /></node>"
++        "<node id=\"_fh2mod_island\" state=\"global.is_island_expansion_entitled\">"
++        "<exit id=\"yes\" target=\"_fh2mod_installed\" /><exit id=\"no\" target=\"pause_menu.enterback\" /></node>"
++        "<node id=\"_fh2mod_installed\" state=\"global.is_island_expansion_installed\">"
++        "<exit id=\"yes\" target=\"_fh2mod_go_island\" /><exit id=\"no\" target=\"pause_menu.enterback\" /></node>"
++        "<node id=\"_fh2mod_go_island\" state=\"track_swap.root_island\" cancel_on_game_control_owned=\"false\" "
++        "wait_for_state_machine_exit=\"false\"><exit target=\"unpause_and_exit_to_hud\" /></node>"
++        "<node id=\"_fh2mod_mainland\" state=\"track_swap.root_mainland\" cancel_on_game_control_owned=\"false\" "
++        "wait_for_state_machine_exit=\"false\"><exit target=\"unpause_and_exit_to_hud\" /></node>");
+     return set_file(&g_owner_mod, "stateflow/pause.xml", flow.data(), flow.size()) != 0;
+ }
+ 
+@@ -4248,7 +4351,6 @@
+ 
+ WireTilesFn o_pause_menu_wire = nullptr;
+ TileFn o_car_packs = nullptr, o_expansions = nullptr, o_extras = nullptr, o_vip = nullptr;
+-
+ // Before one of the MODS tab's pages opens, from either door: up to date, and asked for. `resume`: YOUR MODS
+ // opens on the mod's page and row the player last left (Go back).
+ void prepare_hub(int which, bool resume) {
+@@ -4361,13 +4463,18 @@
+ using FocusFn          = void (*)(void** out, void* element);
+ TileFn o_hud_page_loaded = nullptr;
+ 
+-bool focus_named_inner(void* page, const char* name) {
++uint8_t* find_named_inner(void* page, const char* name) {
+     alignas(16) uint8_t str[0x80] = {};
+     reinterpret_cast<AvuiStringFn>(g_base + RVA_AVUI_STRING)(str, name, -1);
+     void* ref = str;
+     InterlockedIncrement(reinterpret_cast<volatile LONG*>(str + 0x10));
+     uint8_t* el = reinterpret_cast<FindNameFn>(g_base + RVA_FIND_NAME)(&ref, page);
+     reinterpret_cast<AvuiStringFreeFn>(g_base + RVA_AVUI_STRING_FREE)(str);
++    return el;
++}
++
++bool focus_named_inner(void* page, const char* name) {
++    uint8_t* el = find_named_inner(page, name);
+     if (!el) return false;
+     void** iface = reinterpret_cast<void**>(el + 0xB8);
+     reinterpret_cast<void (*)(void*)>((*reinterpret_cast<void***>(iface))[3])(iface);
+@@ -4375,6 +4482,42 @@
+     reinterpret_cast<FocusFn>(g_base + RVA_FOCUS)(out, iface);
+     release(static_cast<uint8_t*>(out[1]));
+     return true;
++}
++
++bool set_control_text_inner(void* page, const char* control, const char* property, const char* text) {
++    uint8_t* el = find_named_inner(page, control);
++    if (!el) {
++        uint8_t* button = find_named_inner(page, "PART_Button_FH2Mod_IslandFeatured");
++        if (button) el = find_named_inner(button, control);
++    }
++    if (!el) {
++        slog(std::string("pause-menu text element not found: ") + control);
++        return false;
++    }
++    auto* vt = *reinterpret_cast<void***>(el);
++    void* type = reinterpret_cast<void*(*)(void*)>(vt[3])(el);
++    alignas(16) uint8_t name[0x80] = {};
++    reinterpret_cast<AvuiStringFn>(g_base + RVA_AVUI_STRING)(name, property, -1);
++    auto* desc = o_find_property(static_cast<uint8_t*>(type), name);
++    reinterpret_cast<AvuiStringFreeFn>(g_base + RVA_AVUI_STRING_FREE)(name);
++    if (!desc || !readable(desc, 0x38)) {
++        slog(std::string("pause-menu text property not found: ") + control + "." + property);
++        return false;
++    }
++    auto setter = *reinterpret_cast<void(**)(void*, void*, uint8_t*)>(desc + 0x30);
++    if (!setter) return false;
++    // FZTextBlock can discard its rendered text while hidden; force a value change on reuse.
++    setter(desc, el, tile_string(""));
++    setter(desc, el, tile_string(text));
++    return true;
++}
++
++bool set_control_text(void* page, const char* control, const char* property, const char* text) {
++    __try {
++        return set_control_text_inner(page, control, property, text);
++    } __except (EXCEPTION_EXECUTE_HANDLER) {
++        return false;
++    }
+ }
+ 
+ // Whether the pause menu has a tile called `name`, looked up the way the game finds its tiles to wire them
+@@ -4603,6 +4746,39 @@
+     }
+ }
+ 
++int g_pending_page_action = 0;   // UI thread only; consumed by the next pause-menu load
++bool native_page_back(void* page) {
++    const uint8_t signature[] = {0x48,0x83,0xEC,0x28,0x48,0x83,0xB9,0x10,0x03,0x00,0x00,0x00};
++    if (!page || !code_matches(0xCEB240, signature, sizeof signature)) {
++        slog("native page action unavailable; menus left open");
++        return false;
++    }
++    // Unlike Page::SendEvent, native Back also handles pages with no callback
++    // owner at +0x310, by dispatching through the game's global event bus.
++    return reinterpret_cast<bool(*)(void*)>(g_base + 0xCEB240)(page);
++}
++bool page_action(void* page, int result) {
++    if (result < FH2_PAGE_RESUME || result > FH2_PAGE_MAINLAND) return false;
++    if (result != FH2_PAGE_RESUME) {
++        bool featured;
++        { std::scoped_lock lk{g_mu}; featured = g_tile_page[1] >= 0; }
++        if (!featured || !o_expansions) {
++            slog("native stock-travel event unavailable; menus left open");
++            return false;
++        }
++    }
++    const bool gallery = page == g_custom_obj.load();
++    if (gallery) {
++        g_pending_page_action = result;
++        if (!native_page_back(page)) { g_pending_page_action = 0; return false; }
++    } else if (result == FH2_PAGE_RESUME) {
++        return native_page_back(page);
++    } else {
++        o_expansions(page);
++    }
++    return true;
++}
++
+ // A page of a mod's own design on tile t: A, B, X, Y, LB and RB go to its on_button first. Other
+ // buttons are logged once each, and go on as usual.
+ //
+@@ -4659,6 +4835,9 @@
+         g_custom_handled[code] = r != FH2_PAGE_IGNORED;
+         if (r == FH2_PAGE_HANDLED_SELECT) play_sound(kSoundSelect);
+         else if (r == FH2_PAGE_HANDLED_BACK) play_sound(kSoundBack, RVA_BACK_SOUNDS);
++        else if (r >= FH2_PAGE_RESUME && r <= FH2_PAGE_MAINLAND) {
++            if (page_action(page, r)) play_sound(kSoundSelect);
++        }
+     } else if (!g_focus_again.empty()) {
+         focus_named(page, g_focus_again.c_str());   // the element may only just have been shown
+         g_focus_again.clear();
+@@ -4801,13 +4980,83 @@
+ void d_tile_about(void* page) { open_hub_page(page, kHubAbout); }
+ void d_tile_help(void* page) { open_hub_page(page, kHubHelp); }
+ void tile_installed(void* page) { open_hub_page(page, kHubInstalled); }
+-
++void tile_featured(void* page) {
++    if (!g_hub_ready.load()) { slog("featured page is still initializing; wait for mods to finish loading"); return; }
++    FH2PageButtonFn fn = nullptr;
++    void* user = nullptr;
++    std::string key;
++    FH2Mod* mod = nullptr;
++    {
++        std::scoped_lock lk{g_mu};
++        const int j = g_tile_page[1];
++        if (j < 0) {
++            slog("featured page is not registered yet; wait for mods to finish loading");
++            return;
++        }
++        const auto& p = g_pages[j];
++        fn = p.on_tile; user = p.user; key = p.key; mod = p.mod;
++    }
++    int result = FH2_PAGE_IGNORED;
++    if (fn && !call_on_button(fn, user, key.c_str(), FH2_BUTTON_A, &result)) {
++        log_line(mod->name, "crashed in its on_tile");
++        return;
++    }
++    if (result == FH2_PAGE_IGNORED) open_hub_page(page, kHubTilePage + 1);
++    else if (page_action(page, result)) play_sound(kSoundSelect);
++}
++
++bool refresh_tile_title(decltype(FH2Page::tile_title) fn, void* user, const char* key, std::string& title) {
++    __try {
++        const char* value = fn(user, key);
++        if (value) title = value;
++        return true;
++    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
++}
++
++void refresh_featured_title() {
++    if (!g_hub_ready.load()) return;
++    decltype(FH2Page::tile_title) fn = nullptr;
++    void* user = nullptr;
++    std::string key, title;
++    FH2Mod* mod = nullptr;
++    int j = -1;
++    {
++        std::scoped_lock lk{g_mu};
++        j = g_tile_page[1];
++        if (j < 0) return;
++        const auto& p = g_pages[j];
++        fn = p.tile_title; user = p.user; key = p.key; title = p.title; mod = p.mod;
++    }
++    if (fn && !refresh_tile_title(fn, user, key.c_str(), title))
++        log_line(mod->name, "crashed in its tile_title; retaining default title");
++    std::scoped_lock lk{g_mu};
++    g_pages[j].tile_heading = title;
++}
++
++void update_featured_text(void* page) {
++    if (!g_hub_ready.load()) return;
++    const auto look = tile_look(1);
++    if (!look.heading.empty() &&
++        (!set_control_text(page, "PART_Text_FH2Mod_FeaturedHeading", "Text", look.heading.c_str()) ||
++         !set_control_text(page, "PART_Text_FH2Mod_FeaturedCount", "Text", look.text.c_str())))
++        slog("could not update featured button caption/text");
++}
++
++
++const Pmf kInstalledTilePmf{reinterpret_cast<void*>(&tile_installed), 0, 0};
++const Pmf kFeaturedTilePmf{reinterpret_cast<void*>(&tile_featured), 0, 0};
++bool wire_platform_pause_buttons(void* page) {
++    __try {
++        reinterpret_cast<WireButtonFn>(g_base + RVA_PAUSE_WIRE_BTN)(page, "PART_Button_FH2Mod_Installed", &kInstalledTilePmf);
++        reinterpret_cast<WireButtonFn>(g_base + RVA_PAUSE_WIRE_BTN)(page, "PART_Button_FH2Mod_IslandFeatured", &kFeaturedTilePmf);
++        return true;
++    } __except (EXCEPTION_EXECUTE_HANDLER) {
++        return false;
++    }
++}
+ void wire_installed_tile(void* page) {
+-    static const Pmf pmf{reinterpret_cast<void*>(&tile_installed), 0, 0};
+-    __try {
+-        reinterpret_cast<WireButtonFn>(g_base + RVA_PAUSE_WIRE_BTN)(page, "PART_Button_FH2Mod_Installed", &pmf);
+-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+-    }
++    if (!wire_platform_pause_buttons(page)) slog("could not wire platform-owned pause-menu buttons");
++    update_featured_text(page);
+ }
+ 
+ // ---- the Exit Game tile: its click, and its row of the navigation grid ---------------------
+@@ -4927,6 +5176,7 @@
+ }
+ void* const kTileDetours[kTileCount][2] = {
+     {reinterpret_cast<void*>(&d_tile_command<0, 0>), reinterpret_cast<void*>(&d_tile_command<0, 1>)},
++    {},
+ };
+ 
+ // Hooks the calls of the tiles that have a page. Where the code isn't as expected, the tile
+@@ -4936,6 +5186,10 @@
+         {
+             std::scoped_lock lk{g_mu};
+             if (g_tile_page[t] < 0) continue;
++        }
++        if (kTiles[t].featured) {
++            slog("the platform-owned IslandFeatured button opens a mod's page");
++            continue;
+         }
+         // mov r8d, 0xFE; mov rcx, rbx; call 0x140CB47B0
+         bool ok = true;
+@@ -4988,6 +5242,8 @@
+     g_focus_again.clear();
+     g_hub_asked  = 0;
+     g_hub_builds = 0;
++    refresh_featured_title();
++
+     o_pause_menu_wire(page);
+     wire_installed_tile(page);
+     if (g_exit_tile) wire_exit_tile(page);
+@@ -5013,6 +5269,11 @@
+             }
+         }
+     }
++    if (g_pending_page_action) {
++        const int action = std::exchange(g_pending_page_action, 0);
++        page_action(page, action);
++    }
++
+     // a page's tile text may have changed since this page's bindings read it
+     for (std::size_t t = 0; t < kTileCount; ++t)
+         if (page && g_tile_obj[t].load() == page)
+@@ -5062,7 +5323,6 @@
+         std::vector<uint8_t> bytes;
+     };
+     const Check checks[] = {
+-        {RVA_PAUSE_MENU_WIRE, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0xAC}},
+         {RVA_PAUSE_WIRE_BTN, {0x48, 0x8B, 0xC4, 0x57, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0xA0, 0xFE}},
+         {RVA_TILE_CAR_PACKS, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x72, 0x82, 0x4D, 0xFF, 0x80, 0xB8}},
+         {RVA_TILE_EXPANSIONS, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x92, 0x7C, 0x4D, 0xFF, 0x80, 0xB8}},
+@@ -5135,10 +5395,6 @@
+                                           reinterpret_cast<void**>(&o_hud_page_button));
+     ok = ok && button;
+     if (button) made.push_back(button);
+-    FH2Hook* wire = g_api->hook_function(m, "PauseMenu: wire the tiles", reinterpret_cast<void*>(g_base + RVA_PAUSE_MENU_WIRE),
+-                                         reinterpret_cast<void*>(&d_pause_menu_wire), reinterpret_cast<void**>(&o_pause_menu_wire));
+-    ok = ok && wire;
+-    if (wire) made.push_back(wire);
+     for (FH2Hook* k : made) ok = ok && g_api->enable_hooks(m, k);
+     if (!ok) {
+         slog("hooking the pause menu failed; no MODS tab");
+@@ -5168,6 +5424,7 @@
+         for (const int j : g_tile_page) tile_page = tile_page || j >= 0;
+     }
+     if (g_hud_notice || tile_page) hook_hud_shown(m);
++
+     slog("MODS tab ready");
+ }
+ 
+@@ -5729,13 +5986,41 @@
+ // What the HUD layer waits for (settings_properties_state): 0 not yet, 1 FindProperty hooked, -1 it never will be.
+ std::atomic<int> g_props_state{0};
+ 
++std::once_flag g_early_ui_once;
++FH2Hook* g_pause_wire_hook = nullptr;
++
++void prepare_ui_hooks() {
++    std::call_once(g_early_ui_once, [] {
++        void* base = g_api->wait_for_code(0xFFFFFFFFu);
++        if (!base) return;
++        g_base = reinterpret_cast<uintptr_t>(base);
++        const uint8_t pause[] = {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0xAC};
++        const uint8_t wire[] = {0x48, 0x8B, 0xC4, 0x57, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0xA0, 0xFE};
++        if (!code_matches(RVA_PAUSE_MENU_WIRE, pause, sizeof pause) ||
++            !code_matches(RVA_PAUSE_WIRE_BTN, wire, sizeof wire)) {
++            slog("pause-menu wiring doesn't look as expected; custom tiles unavailable");
++            return;
++        }
++        g_pause_wire_hook = g_api->hook_function(&g_owner_mod, "PauseMenu: wire the tiles",
++            reinterpret_cast<void*>(g_base + RVA_PAUSE_MENU_WIRE), reinterpret_cast<void*>(&d_pause_menu_wire),
++            reinterpret_cast<void**>(&o_pause_menu_wire));
++        if (!g_pause_wire_hook || !g_api->enable_hooks(&g_owner_mod, g_pause_wire_hook)) {
++            g_pause_wire_hook = nullptr;
++            slog("hooking pause-menu wiring failed; custom tiles unavailable");
++        }
++    });
++}
++
++
+ void hook_game() {
++    prepare_ui_hooks();
+     void* base = g_api->wait_for_code(0xFFFFFFFFu);
+     if (!base) {
+         g_props_state = -1;
+         return;
+     }
+     g_base = reinterpret_cast<uintptr_t>(base);
++
+     struct Check {
+         uintptr_t rva;
+         std::vector<uint8_t> bytes;
+@@ -6036,6 +6321,7 @@
+     pg.mod         = m;
+     pg.key         = p->key;
+     pg.title       = p->title;
++    pg.tile_heading = p->title;
+     pg.label       = p->label && *p->label ? p->label : p->title;
+     pg.description = p->description ? p->description : "";
+     l10n_note(m, "page." + pg.key + ".title", p->title);   // tr()'s text follows the game's language (API 10)
+@@ -6049,6 +6335,10 @@
+         pg.on_button = p->on_button;
+         pg.on_slot   = p->on_slot;
+     }
++    if (tile == 1 && p->size >= offsetof(FH2Page, tab_title) + sizeof(void*) && p->tab_title)
++        pg.tab_title = p->tab_title;
++    if (p->size >= offsetof(FH2Page, tile_title) + sizeof(void*)) pg.tile_title = p->tile_title;
++    if (p->size >= offsetof(FH2Page, on_tile) + sizeof(void*)) pg.on_tile = p->on_tile;
+     if (tile >= 0) g_tile_page[tile] = static_cast<int>(g_pages.size() - 1);
+     log_line(m->name, "page: " + pg.title + (tile >= 0 ? std::string(", on the ") + kTiles[tile].name + " tile" : std::string()) +
+                           (g_written ? "; the pages are already written, so it shows from the next launch" : ""));
+@@ -6905,12 +7195,17 @@
+ 
+ // After every mod's fh2mod_init: write the pages (the MODS tab's, and Settings > Mods if any
+ // mod added a row) and hook the game.
+-void settings_start(const FH2ModApi* api) {
++void settings_prepare(const FH2ModApi* api) {
+     g_api = api;
+     g_owner_mod.name  = kWho;
+     g_owner_mod.wname = widen(kWho);
+     g_hub_owner.name  = "MODS";
+     g_hub_owner.wname = widen(g_hub_owner.name);
++    // Native pause buttons can be created while a mod is still validating packs.
++    std::thread(prepare_ui_hooks).detach();
++}
++
++void settings_start(const FH2ModApi*) {
+     std::size_t n = 0;
+     {
+         std::scoped_lock lk{g_mu};
+diff --git a/tests/hook_test.cpp b/tests/hook_test.cpp
+index 78ac248..73538b5 100644
+--- a/tests/hook_test.cpp
++++ b/tests/hook_test.cpp
+@@ -618,7 +618,7 @@
+     }
+     log = slurp(L"fh2-mods\\platform.log");
+     std::printf("---- platform.log\n%s----\n", log.c_str());
+-    CHECK(has(log, "FH2 Mod Platform 2.9.1 (API 11)"));
++    CHECK(has(log, "FH2 Mod Platform 2.9.1 (API 12)"));
+     CHECK(has(log, "media overrides: Extra Options is here, so mediaoverride is left to it"));
+     std::printf(fails ? "\n%d FAILED\n" : "\nALL PASSED\n", fails);
+     std::fflush(stdout);
+diff --git a/tests/platform_test.cpp b/tests/platform_test.cpp
+index c58ef9a..278e0d6 100644
+--- a/tests/platform_test.cpp
++++ b/tests/platform_test.cpp
+@@ -482,7 +482,7 @@
+     std::printf("---- platform.log\n%s----\n", log.c_str());
+ 
+     if (phase == L"full") {
+-        CHECK(has(log, "FH2 Mod Platform 2.9.1 (API 11)"));
++        CHECK(has(log, "FH2 Mod Platform 2.9.1 (API 12)"));
+         CHECK(has(log, "media overrides: Extra Options isn't loaded, so the platform mounts mediaoverride"));
+         // decided once, at start, and said so; the files, text and database below are where it said
+         CHECK(has(log, own_layer() ? "media overrides: this Azimuth folder has data\\titles\\1A96545B (where Azimuth keeps the game's T:\\ "
+@@ -587,6 +587,9 @@
+ 
+         // Pages (API 8)
+         CHECK(has(log, "[TestMod] page: Test stats, on the Achievements tile"));
++        CHECK(has(log, "[TestMod] page: Tracks & maps, on the IslandFeatured tile"));
++        CHECK(has(log, "[TestMod] add_page: the IslandFeatured tile already opens TestMod's page"));
++        CHECK(has(log, "[TestMod] page: Legacy page"));
+         CHECK(has(log, "[TestMod] add_page: there's no tile called Nope; Other is only on its mod's page under MODS > YOUR MODS"));
+         CHECK(has(log, "[TestMod] add_page: there's already a page called Other"));
+         CHECK(has(log, "[TestMod] set_page_rows: there's no page called Missing"));
+@@ -828,7 +831,7 @@
+             CHECK(id.size() >= 17 && id[8] == '-' && id[15] == '-' && id.substr(16) == std::to_string(GetCurrentProcessId()));
+             CHECK(has(log, ("session " + id + ": started ").c_str()));
+             const std::string copy = slurp(fs::path(L"fh2-mods\\platform-logs") / ("platform-" + id + ".log"));
+-            CHECK(has(copy, "FH2 Mod Platform 2.9.1 (API 11)") && has(copy, "[TestMod] session id "));
++            CHECK(has(copy, "FH2 Mod Platform 2.9.1 (API 12)") && has(copy, "[TestMod] session id "));
+             CHECK(slurp(fs::path(L"TestModData\\logs") / (id + ".log")) == "test mod's own log\n");
+             CHECK(has(log, ("[TestMod] session log: TestModData\\logs\\" + id + ".log (the newest 3 kept)").c_str()));
+             CHECK(has(log, "[TestMod] bad log folder refused") &&
+@@ -892,6 +895,18 @@
+                   has(pause, "Template=\"{StaticResource FH2Mod_Template_IconTile_0}\""));
+             CHECK(has(pause, "Color=\"{Binding FH2Mod_TileBack_0, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Page}}}\"") &&
+                   has(pause, "{Binding FH2Mod_TileTitle_0,") && has(pause, "{Binding FH2Mod_TileLine_0,") && has(pause, "{Binding FH2Mod_TileIcon_0,"));
++            CHECK(has(pause, "<local:IslandFeaturedLiveTile") && has(pause, "x:Name=\"PART_Button_IslandFeatureTile\""));
++            CHECK(has(pause, "Content=\"DLC\"") &&
++                  has(pause, "Template=\"{StaticResource FH2Mod_Template_FeaturedTile_1}\"") &&
++                  has(pause, "<ContentPresenter HorizontalAlignment=\"Stretch\" VerticalAlignment=\"Stretch\" />"));
++            CHECK(has(pause, "x:Name=\"PART_Text_FH2Mod_FeaturedHeading\" Text=\"Tracks &amp; maps\"") &&
++                  has(pause, "x:Name=\"PART_Button_IslandFeatureTile\"  Visibility=\"Collapsed\"") &&
++                  has(pause, "x:Name=\"PART_Button_FH2Mod_IslandFeatured\""));
++            CHECK(has(slurp(scenes / "A_ModPage_81.xaml"), "Content=\"Storm Island\""));
++            const auto pauseFlow = slurp(ov / "stateflow" / "pause.xml");
++            CHECK(has(pauseFlow, "<exit id=\"expansion_packs\" target=\"_fh2mod_native_travel\" />") &&
++                  has(pauseFlow, "state=\"track_swap.root_island\" cancel_on_game_control_owned=\"false\"") &&
++                  has(pauseFlow, "state=\"track_swap.root_mainland\" cancel_on_game_control_owned=\"false\""));
+             // the MODS tab's own tiles: their names come from FH2Mod_HubTile_<k> (in the game's language), shown as their Tag
+             bool hub_tags = true;
+             for (int k = 0; k < 5; ++k)
+diff --git a/tests/test_mod.cpp b/tests/test_mod.cpp
+index b73822d..b41b902 100644
+--- a/tests/test_mod.cpp
++++ b/tests/test_mod.cpp
+@@ -99,6 +99,22 @@
+     api->add_page(g_mod, &other);
+     api->add_page(g_mod, &other);                         // refused: already there
+     api->set_page_rows(g_mod, "Missing", rows, 1);        // refused: no such page
++    // API 12: claim the featured tile and host an ordinary in-game browser page.
++    FH2Page featured{sizeof featured};
++    featured.key = "Tracks"; featured.title = "Tracks & maps"; featured.tile = "IslandFeatured";
++    featured.tab_title = "DLC";
++    featured.tile_title = [](void*, const char*) { return "Tracks"; };
++    featured.on_tile = [](void*, const char*, int) { return FH2_PAGE_IGNORED; };
++    api->add_page(g_mod, &featured);
++    api->set_page_xaml(g_mod, "Tracks", nullptr, "<Button x:Name=\"FirstItem\" Content=\"Storm Island\" />", nullptr);
++    api->set_page_tile_text(g_mod, "Tracks", "2 tracks");
++    featured.key = "TracksDuplicate";
++    api->add_page(g_mod, &featured); // remains under YOUR MODS: the tile is owned
++    // A descriptor made before the trailing page fields is still accepted.
++    FH2Page legacy{sizeof legacy};
++    legacy.size = offsetof(FH2Page, on_button);
++    legacy.key = "LegacyPage"; legacy.title = "Legacy page";
++    api->add_page(g_mod, &legacy);
+     // Pages of its own design that can't be shown (platform 2.9.0): Design's XAML uses a resource key no page has
+     // (refused when the game's UI.zip is there to check it against); Crashy was opening when the game last stopped
+     // (the test writes fh2-mods\platform-pages.txt so), so it's left out this session.

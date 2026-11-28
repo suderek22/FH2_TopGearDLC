@@ -12,6 +12,7 @@ struct Client {
     uint32_t size;
     void* user;
     void (*tick)(void*, void*, int);
+    bool (*allowNativePauseDispatch)(void*);
 };
 struct Api {
     uint32_t size;

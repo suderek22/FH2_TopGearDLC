@@ -1,4 +1,4 @@
-#include "..\FH2-Mod-Platform\include\fh2mod.h"
+#include "..\FH2-Mod-Platform-TrackLoader-2.9.0\include\fh2mod.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "track_version.h"
 #include "track_media.h"
 #include "track_session.h"
 #include "track_time_weather.h"
@@ -304,33 +305,32 @@ static bool ReadTimeWeather(const std::wstring& manifest, TrackTimeWeather::Pres
 }
 // Optional [PauseMap]: <pack>\map\pausemap.swatchbin (low tile) and map\pausemap-high.bin (4x7 high
 // tiles, concatenated row-major) replace the pause and full-screen map backgrounds while on track.
-static bool g_pauseMapPublished = false;
 static void ReadPauseMap(const std::wstring& manifest, int id, TrackPauseMap::Preset& preset) {
     preset = {};
-    wchar_t enabled[16] = {}, size[32] = {}, x[32] = {}, z[32] = {};
+    wchar_t enabled[16] = {}, size[32] = {}, x[32] = {}, z[32] = {}, nearZoom[32] = {};
     GetPrivateProfileStringW(L"PauseMap", L"Enabled", L"0", enabled, 16, manifest.c_str());
     if (!wcscmp(enabled, L"0")) return;
     GetPrivateProfileStringW(L"PauseMap", L"Size", L"", size, 32, manifest.c_str());
     GetPrivateProfileStringW(L"PauseMap", L"OffsetX", L"", x, 32, manifest.c_str());
     GetPrivateProfileStringW(L"PauseMap", L"OffsetZ", L"", z, 32, manifest.c_str());
+    GetPrivateProfileStringW(L"PauseMap", L"ZoomNearFraction", L"0.4", nearZoom, 32, manifest.c_str());
     TrackPauseMap::Preset parsed;
     parsed.enabled = true;
+    parsed.trackId = id;
     std::string error;
     const auto slash = manifest.find_last_of(L'\\');
     if (wcscmp(enabled, L"1") || !TrackTimeWeather::ParseFloat(size, parsed.size) ||
         !TrackTimeWeather::ParseFloat(x, parsed.offsetX) || !TrackTimeWeather::ParseFloat(z, parsed.offsetZ) ||
+        !TrackTimeWeather::ParseFloat(nearZoom, parsed.zoomNearFraction) ||
         !parsed.Valid()) {
-        error = "PauseMap needs Enabled=1 and Size (100-12000), OffsetX, OffsetZ";
-    } else if (g_pauseMapPublished) {
-        error = "only one track may replace the pause map background";
+        error = "PauseMap needs Enabled=1 and Size (100-12000), OffsetX, OffsetZ, and valid ZoomNearFraction (0.1-0.95)";
     } else if (slash == std::wstring::npos ||
-               !TrackPauseMap::Publish(g_api, g_mod, manifest.substr(0, slash) + L"\\map\\pausemap.swatchbin",
+               !TrackPauseMap::Publish(g_api, g_mod, id, manifest.substr(0, slash) + L"\\map\\pausemap.swatchbin",
                                        ManifestText(manifest, L"PauseMap", L"Sha256"),
                                        manifest.substr(0, slash) + L"\\map\\pausemap-high.bin",
                                        ManifestText(manifest, L"PauseMap", L"HighSha256"), error)) {
         if (error.empty()) error = "pause map publication failed";
     } else {
-        g_pauseMapPublished = true;
         preset = parsed;
         return;
     }
@@ -551,6 +551,62 @@ static void Commands(void*, const char* command, const char* args, char* reply, 
     strncpy_s(reply, size, result.c_str(), _TRUNCATE);
 }
 
+// Queue the small registration files before hashing and publishing multi-GB
+// archives. The game can open its database while that slower work is running.
+struct EarlyRegistration {
+    std::wstring manifest;
+    std::string digest;
+    int id;
+    int environment;
+    std::string media;
+};
+static std::vector<EarlyRegistration> g_earlyRegistrations;
+
+static void RegisterTrackRows(const std::wstring& root) {
+    WIN32_FIND_DATAW entry = {};
+    HANDLE search = FindFirstFileW((root + L"\\*").c_str(), &entry);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || entry.cFileName[0] == L'.')
+            continue;
+        const auto directory = root + L"\\" + entry.cFileName;
+        const auto manifest = directory + L"\\track.ini";
+        const auto field = [&](const wchar_t* section, const wchar_t* key, const wchar_t* fallback = L"") {
+            wchar_t value[128] = {};
+            GetPrivateProfileStringW(section, key, fallback, value, 128, manifest.c_str());
+            return std::wstring(value);
+        };
+        int id = 0, environment = 0;
+        const auto media = field(L"LocalDLC", L"MediaName");
+        if (field(L"Track", L"State") != L"experimental" ||
+            field(L"Experimental", L"Enabled", field(L"Experimental", L"SessionOnly").c_str()) != L"1" ||
+            field(L"LocalDLC", L"Format") != L"1" ||
+            field(L"LocalDLC", L"Delivery") != L"mod-managed" ||
+            field(L"LocalDLC", L"Registration") != L"registration.sql" ||
+            !CustomId(field(L"Track", L"Id").c_str(), &id) ||
+            !CustomId(field(L"LocalDLC", L"EnvironmentId").c_str(), &environment) ||
+            !MediaName(media.c_str())) continue;
+        const auto name = Utf8(media.c_str());
+        bool duplicate = false;
+        for (const auto& row : g_earlyRegistrations)
+            if (row.id == id || row.environment == environment || !_stricmp(row.media.c_str(), name.c_str()))
+                duplicate = true;
+        if (duplicate) continue;
+        TrackMedia::MappedFile sql;
+        std::string error, digest;
+        const auto path = directory + L"\\registration.sql";
+        if (!TrackMedia::PlainPath(path, error) || !sql.Open(path, error) ||
+            sql.size >= 1024 * 1024 || !TrackMedia::Sha256(sql, digest, error) ||
+            digest != Utf8(field(L"Experimental", L"RegistrationSha256").c_str())) continue;
+        const std::string statements(static_cast<const char*>(sql.data), sql.size);
+        g_api->add_sql(g_mod, statements.c_str());
+        g_earlyRegistrations.push_back({manifest, digest, id, environment, name});
+        Log("queued early database registration for track " + std::to_string(id));
+    } while (FindNextFileW(search, &entry));
+    FindClose(search);
+}
+
 static void DiscoverTracks(const std::wstring& root) {
     WIN32_FIND_DATAW entry = {};
     HANDLE search = FindFirstFileW((root + L"\\*").c_str(), &entry);
@@ -698,11 +754,14 @@ static void DiscoverTracks(const std::wstring& root) {
                     valid = visit->Prepare(root + L"\\" + entry.cFileName + L"\\visit",
                                            mediaName, visitDigest, error, true, lifecycle);
                 }
-                TrackMedia::MappedFile sql;
-                std::string digest;
-                std::wstring sqlPath = root + L"\\" + entry.cFileName + L"\\registration.sql";
-                if (valid) valid = TrackMedia::PlainPath(sqlPath, error) && sql.Open(sqlPath, error) &&
-                    sql.size < 1024 * 1024 && TrackMedia::Sha256(sql, digest, error) && digest == Utf8(sqlHash);
+                bool registered = false;
+                for (const auto& row : g_earlyRegistrations)
+                    if (row.manifest == path && row.id == id && row.environment == environmentId &&
+                        row.media == mediaName && row.digest == Utf8(sqlHash)) registered = true;
+                if (valid && !registered) {
+                    valid = false;
+                    error = "pack did not register during the early database pass";
+                }
                 if (valid) valid = package->PublishTo(g_api, g_mod, g_api->game_dir ? g_api->game_dir : L"", error) &&
                     visit->Publish(g_api, g_mod, error);
                 if (!valid) {
@@ -712,8 +771,6 @@ static void DiscoverTracks(const std::wstring& root) {
                     if (visit) visit->Release();
                     continue;
                 }
-                std::string statements(static_cast<const char*>(sql.data), sql.size);
-                g_api->add_sql(g_mod, statements.c_str());
                 if (!g_experimentalId) g_experimentalId = id;
                 saveDuringVisit = !wcscmp(duringVisit, L"1");
                 restoreSavingOnReturn = saveDuringVisit || !wcscmp(restore, L"1");
@@ -743,13 +800,13 @@ static void DiscoverTracks(const std::wstring& root) {
 }
 
 FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
-    if (!api || api->api_version < 9 || api->size < sizeof(FH2ModApi)) return 0;
+    if (!api || api->api_version < 10 || api->size < sizeof(FH2ModApi)) return 0;
     g_api = api;
     FH2ModInfo info = {};
     info.size = sizeof info;
     info.name = ModName;
-    info.version = "0.7.0-beta.4";
-    info.platform_version = "2.8.0";
+    info.version = TRACKLOADER_VERSION;
+    info.platform_version = "2.9.0";
     info.description = "Persistent experimental multi-map travel with verified mainland return.";
     info.offline_only = 1;
     g_mod = api->register_mod(&info);
@@ -768,6 +825,14 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     Log("runtime=" + Utf8(api->azimuth_dir) +
         "; custom track and visit files publish through Mount\\mediaoverride; track archives mount natively at runtime");
     const std::wstring mods = std::wstring(api->azimuth_dir) + L"\\fh2-mods";
+    if (api->add_sql && api->apply_database) {
+        RegisterTrackRows(mods + L"\\CustomTracks");
+        RegisterTrackRows(mods + L"\\TrackPacks");
+        if (!g_earlyRegistrations.empty()) {
+            api->apply_database(g_mod);
+            Log("early track database pass finished; starting media validation");
+        }
+    }
     DiscoverTracks(mods + L"\\CustomTracks");
     DiscoverTracks(mods + L"\\TrackPacks");
     for (const auto& track : g_tracks) {
