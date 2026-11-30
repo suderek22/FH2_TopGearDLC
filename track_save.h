@@ -39,10 +39,13 @@ class Gate {
     uint64_t blockedProfiles = 0;
     bool unexpectedModule = false;
     bool sessionOnly = false;
+    bool testBypass = false;
     // SaveDuringVisit: ownership bookkeeping stays intact, but native saves are not suppressed.
     std::atomic<bool> passThrough{false};
     std::atomic<uint64_t> passed{0};
 public:
+    void SetTestBypass(bool enabled) { testBypass = enabled; }
+    bool TestBypass() const { return testBypass; }
     void PassThrough(bool enabled) { passThrough.store(enabled); }
     bool PassingThrough() const { return passThrough.load(); }
     uint64_t Passed() const { return passed.load(); }
@@ -75,6 +78,7 @@ public:
         return true;
     }
     void Suppress(FH2Context& context) {
+        if (testBypass) return;
         std::lock_guard<std::mutex> lock(mutex);
         if (!module && !sessionOnly) return;
         if (module && context.rbp != module) unexpectedModule = true;
@@ -87,6 +91,7 @@ public:
         ++blocked;
     }
     void SuppressProfile(FH2Context& context) {
+        if (testBypass) return;
         std::lock_guard<std::mutex> lock(mutex);
         if (!module && !sessionOnly) return;
         if (module && context.rcx != profile) unexpectedModule = true;

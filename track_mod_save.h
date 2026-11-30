@@ -12,6 +12,10 @@
 namespace TrackModSave {
 constexpr wchar_t FileName[] = L"TrackLoader.dat";
 
+inline std::string FirstVisitKey(int trackId) {
+    return "FirstVisit_" + std::to_string(trackId);
+}
+
 inline std::string Narrow(const std::wstring& text) {
     if (text.empty()) return {};
     int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
@@ -130,6 +134,20 @@ public:
     }
     bool Has(const std::string& key) const {
         for (const auto& value : values) if (value.first == key) return true;
+        return false;
+    }
+    bool InitializeTracks(const std::vector<int>& trackIds, std::string& error) {
+        if (!Ready()) {
+            error = "mod save is not open";
+            return false;
+        }
+        const size_t previousSize = values.size();
+        for (int id : trackIds) {
+            const auto key = FirstVisitKey(id);
+            if (!Has(key)) values.emplace_back(key, "0");
+        }
+        if (previousSize == values.size() || Write(error)) return true;
+        values.resize(previousSize);
         return false;
     }
     bool Set(const std::string& key, const std::string& value, std::string& error) {

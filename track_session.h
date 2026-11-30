@@ -3,6 +3,7 @@
 #include "track_group.h"
 #include "track_flow.h"
 #include "track_diag.h"
+#include "track_garage_trace.h"
 #include "track_visit.h"
 #include "track_time_weather.h"
 #ifdef TRACKLOADER_TEST_TIME_TRIAL
@@ -59,6 +60,9 @@ class Driver {
     TrackSave::Gate saves;
     TrackBinding::Runtime bridge{saves};
     TrackPlayer::Owners owners;
+    TrackPlayer::Car handOfGodCar;
+    bool handOfGodWasEnabled = false;
+    ULONGLONG nextHandOfGodCheck = 0;
     TrackGroup::Loader loader;
     TrackFlow::Registry flows;
     TrackBinding::Visit entry, returned;
@@ -111,6 +115,15 @@ class Driver {
             (saves.Held() ? "; experimental saving remains disabled; restart required" :
                                    "; no custom visit started")).c_str());
     }
+    void RefuseEntry(const std::string& error) {
+        request = 0;
+        saveWait = 0;
+        owners.Reset();
+        departure = {};
+        timeWeatherCaptured = false;
+        detail = "entry refused before swap: " + error;
+        api->log(mod, ("error: " + detail).c_str());
+    }
     // An in-flight native save must finish before a transition holds the save gate.
     bool SavesIdle(std::string& error) {
         TrackLive::MicroSaveState micro;
@@ -132,9 +145,10 @@ class Driver {
     void MarkVisited() {
         std::string error;
         if (!modSave.Ready()) return;
-        if (modSave.Get("FirstVisit") == "1") return;
-        if (modSave.Set("FirstVisit", "1", error))
-            api->log(mod, ("mod save " + modSave.Path() + ": FirstVisit=1").c_str());
+        const auto key = TrackModSave::FirstVisitKey(track);
+        if (modSave.Get(key) == "1") return;
+        if (modSave.Set(key, "1", error))
+            api->log(mod, ("mod save " + modSave.Path() + ": " + key + "=1").c_str());
         else api->log(mod, ("error: mod save: " + error).c_str());
     }
     void SaveBucketListProgress() {
@@ -254,7 +268,7 @@ class Driver {
         pauseMapTried = true;
         std::string error;
         if (pauseSwap.Apply(base, pauseMap, error)) {
-            TrackPauseMap::Hooks::Activate(pauseMap.size, pauseMap.offsetX, pauseMap.offsetZ, pauseMap.zoomNearFraction);
+            TrackPauseMap::Hooks::Activate(pauseMap.size, pauseMap.offsetX, pauseMap.offsetZ, pauseMap.zoomNearFraction, track == 10000);
             api->log(mod, ("track " + std::to_string(track) + ": pause map background active").c_str());
         } else
             api->log(mod, ("error: pause map background unavailable: " + error).c_str());
@@ -276,9 +290,56 @@ class Driver {
         deadline = GetTickCount64() + 180000;
         return true;
     }
+    void RestoreHandOfGod() {
+        if (handOfGodCar.Address())
+            reinterpret_cast<void(*)(uintptr_t)>(base + (handOfGodWasEnabled ? 0x291040 : 0x290db0))
+                (handOfGodCar.Address());
+        handOfGodCar.Reset();
+        handOfGodWasEnabled = false;
+    }
+    void UpdateHandOfGod() {
+        if (state != State::Driving) {
+            RestoreHandOfGod();
+            return;
+        }
+        const auto now = GetTickCount64();
+        if (now < nextHandOfGodCheck) return;
+        nextHandOfGodCheck = now + 100;
+        constexpr unsigned char disable[] = {0xc6, 0x81, 0x95, 0x5b, 0, 0, 0, 0xc3};
+        constexpr unsigned char enable[] = {0xc6, 0x81, 0x95, 0x5b, 0, 0, 1, 0xc3};
+        unsigned char actual[sizeof disable] = {};
+        if (!TrackOwnership::Read(base + 0x290db0, actual, sizeof actual) || memcmp(actual, disable, sizeof actual) ||
+            !TrackOwnership::Read(base + 0x291040, actual, sizeof actual) || memcmp(actual, enable, sizeof actual))
+            return;
+        TrackLive::MapState map;
+        std::string error;
+        if (!TrackLive::CaptureMap(base, map, error) || !map.Settled() || map.current != track) {
+            RestoreHandOfGod();
+            return;
+        }
+        TrackPlayer::Car car;
+        if (!owners.ResolveCurrentCar(car, error)) return;
+        uintptr_t table = 0;
+        unsigned char enabled = 0;
+        if (!TrackOwnership::Read(car.Address(), &table, sizeof table) || table != base + TrackLive::CarVtable ||
+            !TrackOwnership::Read(car.Address() + 0x5b95, &enabled, sizeof enabled) || enabled > 1)
+            return;
+        if (handOfGodCar.Address() != car.Address()) {
+            RestoreHandOfGod();
+            handOfGodWasEnabled = enabled != 0;
+            handOfGodCar.Swap(car);
+            api->log(mod, ("debug: Hand of God disabled for track " + std::to_string(track)).c_str());
+        }
+        if (enabled) reinterpret_cast<void(*)(uintptr_t)>(base + 0x290db0)(handOfGodCar.Address());
+    }
     void Tick(void* pause, bool canEnter) {
         std::lock_guard<std::mutex> lock(mutex);
+        if (TrackGarageTrace::sampleOffRouteResets) UpdateHandOfGod();
         if (state == State::Unavailable || state == State::Failed) return;
+        TrackGarageTrace::Sample(owners);
+        if (TrackGarageTrace::sampleOffRouteResets)
+            TrackGarageTrace::SampleOffRouteReset(owners, api, mod,
+                state == State::Driving, track);
         SaveBucketListProgress();
 #ifdef TRACKLOADER_TEST_TIME_TRIAL
         SaveTimeTrialProgress();
@@ -287,9 +348,7 @@ class Driver {
         if (state == State::Ready) {
             if (!request) return;
             if (!canEnter) {
-                request = 0;
-                detail = "entry refused: native mainland free roam is not idle/eligible";
-                api->log(mod, ("error: " + detail).c_str());
+                RefuseEntry("native mainland free roam is not idle/eligible; try again once it settles");
                 return;
             }
             TrackLive::MicroSaveState micro;
@@ -298,11 +357,11 @@ class Driver {
             if (!owners.Capture(error) || !owners.CaptureCar(car, departure, error) ||
                 !TrackLive::CaptureMap(base, map, error) ||
                 !TrackLive::CaptureMicroSave(base, owners.Module(), micro, error)) {
-                Fail(error);
+                RefuseEntry(error);
                 return;
             }
             if (!map.Settled() || map.current != 542) {
-                Fail("native departure map is not settled mainland; current=" +
+                RefuseEntry("native departure map is not settled mainland; current=" +
                     std::to_string(map.current) + " target=" + std::to_string(map.target) +
                     " pending=" + std::to_string(map.pendingJob));
                 return;
@@ -321,24 +380,31 @@ class Driver {
                 }
                 saveWait = 0;
             } else if (!micro.Idle()) {
-                Fail("native departure microsave job remains pending; job=" +
+                RefuseEntry("native departure microsave job remains pending; job=" +
                     std::to_string(micro.job) + " control=" + std::to_string(micro.control));
                 return;
             } else if (!bridge.SessionProfileReady(owners.ProfileAddress(), error)) {
-                Fail(error);
+                RefuseEntry(error);
                 return;
             }
             request = 0;
             if (timeWeather.enabled) {
                 if (!TrackTimeWeather::Capture(base, originalTimeWeather, error)) {
-                    Fail("time/weather preset preflight failed: " + error);
+                    RefuseEntry("time/weather preset preflight failed: " + error);
                     return;
                 }
                 timeWeatherCaptured = true;
                 timeWeatherApplied = false;
             }
+            mainlandArrival = TrackLive::AirportReturn(departure);
+            trackSaving = (saveDuringVisit || saves.TestBypass()) && TrackSaveSanitize::Arm(mainlandArrival.pose);
+            if (saves.TestBypass() && !trackSaving) {
+                RefuseEntry("mainland save rewrite is unavailable in test mode");
+                return;
+            }
             char message[512] = {};
             if (!cooperation->acquire(message, sizeof message)) {
+                TrackSaveSanitize::Disarm();
                 detail = message;
                 api->log(mod, message);
                 owners.Reset();
@@ -349,9 +415,7 @@ class Driver {
                 Fail(error);
                 return;
             }
-            mainlandArrival = TrackLive::AirportReturn(departure);
-            trackSaving = saveDuringVisit && TrackSaveSanitize::Arm(mainlandArrival.pose);
-            api->set_notice(mod, trackSaving ? nullptr : restoreSaving ?
+            api->set_notice(mod, (saves.TestBypass() || trackSaving) ? nullptr : restoreSaving ?
                 "Custom tracks: SAVING DISABLED\nSaving resumes after verified mainland return" :
                 "Custom tracks: SAVING DISABLED\nDisable track activation and restart to restore saving");
             entry.target = {542, 542, track,
@@ -380,25 +444,26 @@ class Driver {
                     lastLoadObservation = std::move(load);
                 }
             }
-            constexpr int AutoshowHomespace = 308;
-            // Autoshow owns the temporary HomeSpace02 swap. Keep the custom visit
-            // held and resume our free-roam updates only after it comes back.
-            if ((map.current == track || map.current == AutoshowHomespace) &&
-                (map.target == AutoshowHomespace ||
-                 (map.current == AutoshowHomespace && map.target == track))) {
+            const auto nativeHomespace = [this](int id) {
+                return id == 308 || (track == 10000 && id == 310);
+            };
+            // The native homespace flow owns both legs of this temporary swap.
+            if ((map.current == track && nativeHomespace(map.target)) ||
+                (nativeHomespace(map.current) && (map.target == map.current || map.target == track))) {
                 if (!inHomespace) {
                     inHomespace = true;
                     saves.PassThrough(false);
                     RestorePauseMap();
                     pauseMapTried = false;
-                    api->log(mod, "custom visit suspended for native HomeSpace02");
+                    api->log(mod, ("custom visit suspended for native homespace " +
+                                   std::to_string(map.current == track ? map.target : map.current)).c_str());
                 }
                 return;
             }
             if (inHomespace && map.Settled() && map.current == track) {
                 inHomespace = false;
                 saves.PassThrough(trackSaving);
-                api->log(mod, "custom visit resumed after native HomeSpace02");
+                api->log(mod, "custom visit resumed after native homespace");
             }
             if (!map.Settled() || map.current != track) {
                 std::string message = "native custom map changed outside the owned visit";
@@ -575,22 +640,23 @@ class Driver {
             timeWeatherApplied = false;
             pauseMap = {};
             pauseMapTried = false;
+            TrackSaveSanitize::Disarm();
             trackSaving = false;
             state = State::Ready;
             saves.PassThrough(saveDuringVisit);
             api->log(mod, ("save sanitizer: LastTrackVisited rewrites=" + std::to_string(TrackSaveSanitize::Rewrites()) +
                 " pose reads=" + std::to_string(TrackSaveSanitize::Poses()) +
                 " native saves passed=" + std::to_string(saves.Passed())).c_str());
-            detail = saveDuringVisit ? "mainland Airport arrival verified; saving enabled; repeat entry ready" :
+            detail = (saves.TestBypass() || saveDuringVisit) ? "mainland Airport arrival verified; saving enabled; repeat entry ready" :
                 restoreSaving ?
                 "mainland Airport arrival verified; saving enabled; repeat entry ready; career changes not audited" :
                 "mainland Airport arrival verified; repeat entry ready; saving disabled until game restart";
-            api->set_notice(mod, restoreSaving ? nullptr : "Custom tracks: SAVING DISABLED\nDisable track activation and restart to restore saving");
+            api->set_notice(mod, (saves.TestBypass() || restoreSaving) ? nullptr : "Custom tracks: SAVING DISABLED\nDisable track activation and restart to restore saving");
             api->log(mod, detail.c_str());
         }
     }
 public:
-    bool Protect(const FH2ModApi* platform, FH2Mod* owner, uintptr_t image, std::string& error) {
+    bool Protect(const FH2ModApi* platform, FH2Mod* owner, uintptr_t image, std::string& error, bool testBypass = false) {
         std::lock_guard<std::mutex> lock(mutex);
         if (state != State::Unavailable || api || !platform || !owner || !image) {
             error = "experimental native protection services unavailable or already initialized";
@@ -599,6 +665,7 @@ public:
         api = platform;
         mod = owner;
         base = image;
+        saves.SetTestBypass(testBypass);
         const unsigned char signature[] = {0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};
         unsigned char actual[sizeof signature] = {};
         if (!TrackOwnership::Read(base + 0x963560, actual, sizeof actual) ||
@@ -613,8 +680,12 @@ public:
         if (!owners.Initialize(base, error) || !loader.Initialize(base, error) ||
             !flows.Initialize(base, error) ||
             !bridge.SetGroupPreparation(PrepareGroupCallback, this, error) ||
-            !bridge.Install(api, mod, base, error) ||
-            (TrackSaveSanitize::Install(api, mod, base), !bridge.Enable(error, true))) {
+            !bridge.Install(api, mod, base, error)) {
+            Fail(error);
+            return false;
+        }
+        TrackSaveSanitize::Install(api, mod, base);
+        if (!bridge.Enable(error, true)) {
             Fail(error);
             return false;
         }
@@ -623,7 +694,7 @@ public:
             Fail(error);
             return false;
         }
-        detail = "early native protection active; pack validation/publication pending; saving disabled until restart";
+        detail = testBypass ? "test mode: native save blocking bypassed" : "early native protection active; pack validation/publication pending; saving disabled until restart";
         api->log(mod, detail.c_str());
         return true;
     }
@@ -645,7 +716,8 @@ public:
     bool Initialize(const FH2ModApi* platform, FH2Mod* owner, uintptr_t image,
                     const TrackVisit::Api* services, int id, const TrackPose::Pose& pose,
                     std::string& error, bool restoreSavingOnReturn = false,
-                    const TrackLifecycle::Names& names = {}, bool saveDuringTrackVisit = false) {
+                    const TrackLifecycle::Names& names = {}, bool saveDuringTrackVisit = false,
+                    const std::vector<int>& detectedTrackIds = {}) {
         std::lock_guard<std::mutex> lock(mutex);
         if (state != State::Unavailable || api != platform || mod != owner || base != image ||
             !bridge.SessionProtectionActive() ||
@@ -660,7 +732,7 @@ public:
         arrival = pose;
         lifecycle = names;
         saveDuringVisit = saveDuringTrackVisit;
-        restoreSaving = restoreSavingOnReturn || saveDuringVisit;
+        restoreSaving = saves.TestBypass() || restoreSavingOnReturn || saveDuringVisit;
         TrackVisit::Client client{sizeof client, this, TickCallback
 #ifdef TRACKLOADER_STANDALONE
             , [](void* user) {
@@ -679,15 +751,16 @@ public:
         state = State::Ready;
         std::string saveError;
         if (!modSave.Open(api->azimuth_dir ? api->azimuth_dir : L"", saveError) ||
-            (!modSave.Has("FirstVisit") && !modSave.Set("FirstVisit", "0", saveError)))
+            !modSave.InitializeTracks(detectedTrackIds, saveError))
             api->log(mod, ("error: mod save unavailable: " + saveError).c_str());
-        else api->log(mod, ("mod save " + modSave.Path() + " (user " + modSave.User() + "): FirstVisit=" +
-                            modSave.Get("FirstVisit")).c_str());
+        else api->log(mod, ("mod save " + modSave.Path() + " (user " + modSave.User() + "): initialized FirstVisit entries for " +
+                            std::to_string(detectedTrackIds.size()) + " detected tracks").c_str());
         if (saveDuringVisit) {
             saves.PassThrough(true);
             api->set_notice(mod, nullptr);
         }
-        detail = saveDuringVisit ? (TrackSaveSanitize::Installed() ?
+        detail = saves.TestBypass() ? "native entry ready; test mode bypasses native save blocking" :
+            saveDuringVisit ? (TrackSaveSanitize::Installed() ?
             "native entry ready; saving enabled on mainland and custom tracks (track saves resume at the mainland Airport)" :
             "native entry ready; saving enabled on mainland; save sanitizer unavailable, so saving pauses on custom tracks") :
             restoreSaving ?
@@ -719,7 +792,7 @@ public:
         arrival = pose;
         lifecycle = names;
         saveDuringVisit = saveDuringTrackVisit;
-        restoreSaving = restoreSavingOnReturn || saveDuringVisit;
+        restoreSaving = saves.TestBypass() || restoreSavingOnReturn || saveDuringVisit;
         timeWeather = preset;
         inHomespace = false;
         nextLoadObservation = 0;

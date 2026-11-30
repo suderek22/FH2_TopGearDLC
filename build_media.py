@@ -113,7 +113,7 @@ def chunk_keys(directory, index):
     return keys, archive
 
 
-def validate_media(directory, media_name, arrival_report=None):
+def validate_media(directory, media_name, arrival_report=None, *, zone_chunk_geometry=False):
     root = read_root60((directory / "ribbon_00" / (media_name + "_00.pvs")).read_bytes())
     grid = read_hex((directory / "ribbon_00" / (media_name + "out_00.hex")).read_bytes())
     count = root["zone_count"]
@@ -121,7 +121,15 @@ def validate_media(directory, media_name, arrival_report=None):
         raise ValueError("Native spatial/root placement configuration disagrees")
     maps = [chunk_keys(directory, index) for index in range(3)]
     geometry, physics = set(maps[0][0]), set(maps[2][0])
-    if maps[1][0] != [0x0C000000 | index for index in range(count)]:
+    zone_keys = [0x0C000000 | index for index in range(count)]
+    zone_entries = maps[1][0]
+    if zone_chunk_geometry:
+        base_indexes = {key: index for index, key in enumerate(maps[0][0])}
+        for index, key in enumerate(zone_entries):
+            if key in base_indexes and maps[1][1].read(index) != maps[0][1].read(base_indexes[key]):
+                raise ValueError("Active chunk geometry differs from its base resource")
+        zone_entries = [key for key in zone_entries if key not in geometry]
+    if zone_entries != zone_keys:
         raise ValueError("Native spatial zone resource IDs disagree")
     lookup_data = (directory / "PVSZLookup.dat").read_bytes()
     if len(lookup_data) != count * 4:
@@ -157,7 +165,8 @@ def validate_media(directory, media_name, arrival_report=None):
         raise ValueError("Native collision root/template ordinals disagree")
     nodes = [{"index": index, "key": 0x0C000000 | index} for index in range(count)]
     nodes += [{"index": count + index, "key": 0x01000000 | index} for index in range(physics_count)]
-    zones = [read_pvs_zone60(maps[1][1].read(index)) for index in range(count)]
+    active_indexes = {key: index for index, key in enumerate(maps[1][0])}
+    zones = [read_pvs_zone60(maps[1][1].read(active_indexes[key])) for key in zone_keys]
     validate_bindings(zones, lookup, nodes, physics_count)
     visible = set()
     for zone in zones:

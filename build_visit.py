@@ -178,12 +178,24 @@ def xml_bytes(root):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
 
+def add_autoshow_reference(root):
+    """Let the native pause Autoshow resolve its showroom camera on custom routes."""
+    autoshow = ET.SubElement(root, "entity", {
+        "id": "autoshow", "template": "in_game_functional_location"})
+    ET.SubElement(autoshow, "property", {
+        "component": "loop_cutscene", "id": "FileName",
+        "value": r"Autoshow\autoshow_cameras_01.xml"})
+    ET.SubElement(autoshow, "property", {
+        "component": "route_presentation", "id": "RouteId", "value": "5000"})
+
+
 def static_route_group():
     root = ET.Element("entity_group", {"id": "track_route"})
     entity = ET.SubElement(root, "entity", {"id": "trackloadercps_mainland_destination"})
     component = ET.SubElement(entity, "component", {"type": "TrackSwapComponent", "id": "track_swap"})
     ET.SubElement(component, "property", {"id": "TrackId", "value": "Mainland"})
     ET.SubElement(component, "property", {"id": "WorldPosition", "value": "425.574,110.821,-1478.082"})
+    add_autoshow_reference(root)
     return root
 
 

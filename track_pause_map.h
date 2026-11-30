@@ -177,6 +177,7 @@ struct State {
     bool (*originalFilter)(void*, void*) = nullptr;
     float tileCentre[2] = {};  // x, z
     float tileDistance = 0;
+    std::atomic<bool> showOutposts{false};
     void (*originalTile)(void*, const float*, const float*, float, float) = nullptr;
 };
 inline State& Get() {
@@ -191,7 +192,11 @@ inline bool FilterHook(void* self, void* element) {
     State& state = Get();
     if (state.active.load(std::memory_order_acquire) && element) {
         const char* type = reinterpret_cast<const char*(*)(void*, const char*)>(state.base + ElementTag)(element, "type");
-        if (type && !Kept(type)) return false;
+        const bool dunsfoldGarage = type && (!strcmp(type, "dunsfold_garage_world") ||
+                                             !strcmp(type, "dunsfold_garage_hud"));
+        const bool outpost = type && (!strcmp(type, "garage_discovered_") ||
+            !strcmp(type, "garage_discovered") || !strcmp(type, "destination_hub") || dunsfoldGarage);
+        if (type && !Kept(type) && !(state.showOutposts.load() && outpost)) return false;
     }
     return state.originalFilter(self, element);
 }
@@ -298,7 +303,7 @@ inline void Install(const FH2ModApi* api, FH2Mod* mod, uintptr_t base) {
     state.installed = true;
 }
 // The image covers x in [offsetX, offsetX + 1.75 size], z in [offsetZ, offsetZ + size].
-inline void Activate(float size, float offsetX, float offsetZ, float zoomNearFraction) {
+inline void Activate(float size, float offsetX, float offsetZ, float zoomNearFraction, bool showOutposts = false) {
     State& state = Get();
     if (!state.installed) return;
     const float width = size * 1.75f, inset = size * 0.05f;
@@ -316,6 +321,7 @@ inline void Activate(float size, float offsetX, float offsetZ, float zoomNearFra
     state.tileDistance = tileHeight * TileAspect / TileWidthPerDistance;
     state.tileCentre[0] = offsetX + width * 0.5f;
     state.tileCentre[1] = offsetZ + size + size * 0.01f - (0.5f + TileTargetDrop) * tileHeight;
+    state.showOutposts = showOutposts;
     state.active.store(true, std::memory_order_release);
 }
 inline void Deactivate() { Get().active.store(false, std::memory_order_release); }
