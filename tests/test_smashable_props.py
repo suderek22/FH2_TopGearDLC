@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fh2_physdefs as P
 from build_smashable_props import (CELL_RESOURCE_ID, add_zone_request, build_cell, patch_plib,
-                                   template_record)
+                                   bind_native_template)
 from fh2_smash import decode_unit, encode_unit, make_placement, parse_cell
 
 
@@ -64,13 +64,18 @@ class SmashablePropsTest(unittest.TestCase):
         data = P.write(pd)
         self.assertEqual(P.write(P.parse(data)), data)
 
-    def test_template_record_is_origin_identity(self):
-        record = template_record(26, 3516)
-        self.assertEqual(len(record), 73)
-        self.assertEqual(struct.unpack_from("<IQH", record), (26, 0x003C00400FFF0004, 3516))
-        self.assertEqual(struct.unpack_from("<3f", record, 27), (0.0, 0.0, 0.0))
-        with self.assertRaises(ValueError):
-            template_record(26, 70000)
+    def test_native_template_uses_local_groups_not_draw_index(self):
+        raw = bytearray(73)
+        struct.pack_into("<IQ3H", raw, 0, 772, 0x12345678, 1, 65535, 65535)
+        draw = {"source_record": raw.hex(), "settings": None}
+        donor_group = {"textures": [5], "references": [0, 1, 0, 1], "record": ""}
+        donor = {"primary_draws": [draw], "groups": [donor_group, donor_group]}
+        root = {"primary_draws": [None] * 8, "groups": [{"textures": [20]}]}
+        bind_native_template(root, donor, 0, 7, 0, ((0, 0, 0), (1, 1, 1)))
+        actual = bytes.fromhex(root["primary_draws"][7]["source_record"])
+        self.assertEqual(struct.unpack_from("<IQH", actual), (0, 0x12345678, 1))
+        self.assertEqual(root["groups"][1]["references"], [2, 1, 2, 1])
+        self.assertEqual(root["groups"][1]["textures"], [20])
 
     def test_patch_plib_redirects_every_reference(self):
         data = library(b"ITA_OBJ_Sign_Parking_3D", b"Tracks\\Anthem\\ITA_OBJ_Sign_Parking.max")
@@ -87,9 +92,10 @@ class SmashablePropsTest(unittest.TestCase):
                        {"ITA_OBJ_Sign_Parking_3D": (7, (0, 0, 0), (1, 1, 1))}, 3)
 
     def test_zone_request_drops_static_props_and_adds_cell(self):
-        zone = {"draws": [1, 2, 3, 4], "dependencies": [[10, 0x01000000]]}
+        zone = {"draws": [1, 2, 3, 4], "dependencies": [[10, 0x01000000]], "final": []}
         result = add_zone_request(zone, 11, {2, 4})
         self.assertEqual(result["draws"], [1, 3])
+        self.assertEqual(result["final"], [CELL_RESOURCE_ID])
         self.assertEqual(result["dependencies"],
                          [[10, 0x01000000], [11, CELL_RESOURCE_ID], [11, 0x80000000 | CELL_RESOURCE_ID]])
         with self.assertRaises(ValueError):

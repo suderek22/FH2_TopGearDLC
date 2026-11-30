@@ -89,7 +89,8 @@ class VisitTests(unittest.TestCase):
         self.assertEqual(report["return_startup"], "trackloadercps.resume_mainland")
         route = ET.parse(output / "mediaoverride" / "EntityModel" / (ROUTE_FILE + ".xml")).getroot()
         self.assertEqual(route.attrib, {"id": "track_route"})
-        self.assertEqual(len(route), 1)
+        self.assertEqual(len(route), 2)
+        self.assertIsNotNone(route.find("entity[@id='autoshow']/property[@component='loop_cutscene']"))
         self.assertNotIn("pause.xml", [entry["media_path"] for entry in report["files"]])
         with self.assertRaisesRegex(ValueError, "new native visit"):
             build(self.stateflow, self.entitymodel, output)
@@ -183,7 +184,8 @@ class VisitTests(unittest.TestCase):
         self.assertFalse(report["stock_mainland_startup_used"])
         route = ET.parse(self.root / "stock-return" / "mediaoverride" / "EntityModel" /
                          (ROUTE_FILE + ".xml")).getroot()
-        self.assertEqual(len(route), 1)
+        self.assertEqual(len(route), 2)
+        self.assertIsNotNone(route.find("entity[@id='autoshow']/property[@component='loop_cutscene']"))
         component = route.find("entity/component")
         self.assertEqual(component.attrib, {"type": "TrackSwapComponent", "id": "track_swap"})
         self.assertEqual([p.attrib for p in component.findall("property")], [

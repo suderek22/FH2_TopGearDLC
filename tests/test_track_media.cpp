@@ -66,6 +66,8 @@ int wmain(int argc, wchar_t** argv) {
     assert(!TrackMedia::VisitPath("stateflow\\pause.xml"));
     assert(!TrackMedia::VisitPath("EntityModel\\entities_offline_freeroam.xml"));
     assert(!TrackMedia::VisitPath("EntityModel\\..\\stock.xml"));
+    assert(TrackMedia::VisitPath("EntityModel\\entities_trackloadercps_native_race.xml"));
+    assert(!TrackMedia::VisitPath("EntityModel\\entities_trackloadercps_unapproved.xml"));
     TrackMedia::Package corrupt;
     assert(!corrupt.Prepare(argv[3], "TopGearCPS", expected, error, visit));
     assert(corrupt.Count() == 0);

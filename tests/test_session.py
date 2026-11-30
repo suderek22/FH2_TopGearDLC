@@ -109,6 +109,25 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "escaping"):
             verify_files(self.root, {"files": [{"media_path": "..\\stock"}]})
 
+    def test_optional_native_race_launcher_is_included_in_visit_catalog(self):
+        manifest_path = self.visit / "visit.json"
+        manifest = json.loads(manifest_path.read_text())
+        relative = "EntityModel\\entities_trackloadercps_native_race.xml"
+        payload = b'<?xml version="1.0" encoding="utf-8"?>\n<entity_group id="track_route" />\n'
+        path = self.visit / "mediaoverride" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+        manifest["files"].append({
+            "media_path": relative, "bytes": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        })
+        manifest["native_race_test"] = {"event_id": 900000}
+        manifest_path.write_text(json.dumps(manifest))
+
+        self.build()
+        catalog = (self.output / "visit" / "media.catalog").read_text().splitlines()
+        self.assertIn(relative, {row.split("\t")[2] for row in catalog[1:]})
+
     def test_live_arrival_and_save_restoration_are_explicit(self):
         position = [283.592712, 0.381009579, 195.880096]
         facing = [-0.998773813, -0.0034530554, 0.0496612005]

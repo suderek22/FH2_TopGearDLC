@@ -9,6 +9,7 @@
 - Explore Dunsfold Aerodrome in free roam.
 - Follow the circuit on the HUD minimap or explore the airfield on the aerial pause map.
 - Open **Buy Cars** at the Autoshow and return to Dunsfold.
+- Open the native **Garage** at Dunsfold and preview cars at the helipad.
 - See selected trees, paved surfaces, and buildings in cockpit mirrors.
 
 ## Install and drive
@@ -20,9 +21,13 @@
 3. Start the game in mainland free roam. Open **DLC → Tracks** and select **Dunsfold Aerodrome**.
 4. To leave Dunsfold, choose **Return to mainland**. You'll arrive at the Airport.
 
-## What's new in 0.7.3
+## What's new in 0.7.4
 
-The Dunsfold map now extends farther east, with a smoother route line and updated zoom. This release also fixes the Autoshow loading hang on Dunsfold and adds scenery to the cockpit mirrors.
+- Added the Dunsfold Garage and matching HUD and world map markers.
+- Fixed airport sign placement and destructibility, runway lights, and the helipad concrete material.
+- Enabled native saving during custom-track visits by default. These saves resume at the mainland Airport.
+- Localized the Tracks browser to all in-game languages.
+- Added an opt-in debug setting to disable off-route resets during custom-track visits.
 
 ## Project notes
 
