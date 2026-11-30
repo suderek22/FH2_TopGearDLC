@@ -204,11 +204,15 @@ public:
         }
         api = platform; mod = owner; base = gameBase;
         Instance() = this;
-        hooks = {
-            api->hook_function(mod, "TrackLoaderCPS initial profile observation boundary",
-                               reinterpret_cast<void*>(base + TrackJobs::ProfileConstructor),
-                               reinterpret_cast<void*>(&ProfileConstructorHook),
-                               reinterpret_cast<void**>(&originalProfileConstructor)),
+        const auto profileHook = api->hook_function(mod, "TrackLoaderCPS initial profile observation boundary",
+            reinterpret_cast<void*>(base + TrackJobs::ProfileConstructor),
+            reinterpret_cast<void*>(&ProfileConstructorHook),
+            reinterpret_cast<void**>(&originalProfileConstructor));
+        if (!profileHook || !originalProfileConstructor || !api->enable_hooks(mod, profileHook)) {
+            error = "native profile observation hook could not be enabled";
+            return false;
+        }
+        hooks = {profileHook,
             api->hook_function(mod, "TrackLoaderCPS persistence submission lifetime",
                                reinterpret_cast<void*>(base + TrackJobs::Submit),
                                reinterpret_cast<void*>(&JobSubmitHook), reinterpret_cast<void**>(&originalJobSubmit)),
@@ -248,13 +252,15 @@ public:
                                   reinterpret_cast<void*>(base + TrackSave::DirectMicroSaveBranch), TrackSave::OverrideProfile, &saves),
         };
         for (auto hook : hooks) if (!hook) {
-            error = "native visit hook registration failed; all registered hooks remain disabled";
+            api->disable_hooks(mod, profileHook);
+            error = "native visit hook registration failed";
             api->log(mod, error.c_str());
             return false;
         }
         if (!originalProfileConstructor || !originalJobSubmit || !originalJobComplete || !originalParse || !originalLaunch || !originalUpdate ||
             !originalSwap || !originalRestore || !originalDestroy) {
-            error = "native visit hook original callbacks unavailable; hooks remain disabled";
+            api->disable_hooks(mod, profileHook);
+            error = "native visit hook original callbacks unavailable";
             api->log(mod, error.c_str());
             return false;
         }
@@ -267,9 +273,7 @@ public:
             return false;
         }
         if (sessionOnly && !saves.ProtectSession(error)) return false;
-        // Each instruction hook pauses every game thread; the profile observer goes live first so a
-        // title-screen profile load cannot overtake the rest of the batch.
-        if (!api->enable_hooks(mod, hooks.front()) || !api->enable_hooks(mod, nullptr)) {
+        if (!api->enable_hooks(mod, nullptr)) {
             bool rolledBack = api->disable_hooks(mod, nullptr) != 0;
             if (!rolledBack) installed = false;
             error = rolledBack ? "native visit hooks failed to enable; disabled again" :
@@ -585,7 +589,7 @@ public:
             error = "native profile observation requires active persistence hooks";
             return false;
         }
-        return profiles.Contains(profile, error) && jobs.Idle(error);
+        return (saves.TestBypass() || profiles.Contains(profile, error)) && jobs.Idle(error);
     }
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;

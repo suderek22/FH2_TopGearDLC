@@ -47,6 +47,10 @@ public:
         return value;
     }
     uintptr_t Address() const { return reinterpret_cast<uintptr_t>(object); }
+    void Swap(Car& other) {
+        std::swap(object, other.object);
+        std::swap(release, other.release);
+    }
     Car() = default;
     Car(const Car&) = delete;
     Car& operator=(const Car&) = delete;
@@ -183,8 +187,7 @@ public:
         }
         return true;
     }
-    bool CaptureCar(Car& output, TrackLive::CarState& state, std::string& error) const {
-        if (!Validate(error)) return false;
+    bool ResolveCurrentCar(Car& car, std::string& error) const {
         uintptr_t holder = 0;
         if (!TrackOwnership::Pointer(base + 0x34aba60, holder)) {
             error = "native player car holder is unavailable";
@@ -197,14 +200,23 @@ public:
         }
         void* value = nullptr;
         functions.playerCar(system, &value);
-        Car car;
         car.Adopt(value, functions.releaseCar);
-        TrackLive::CarState captured;
-        uintptr_t owner = 0;
         if (!value) {
             error = "native primary player has no loaded car";
             return false;
         }
+        return true;
+    }
+    bool ObserveCar(TrackLive::CarState& state, std::string& error) const {
+        Car car;
+        return base && ResolveCurrentCar(car, error) &&
+            TrackLive::CaptureCar(base, car.Address(), state, error);
+    }
+    bool CaptureCar(Car& output, TrackLive::CarState& state, std::string& error) const {
+        Car car;
+        TrackLive::CarState captured;
+        uintptr_t owner = 0;
+        if (!Validate(error) || !ResolveCurrentCar(car, error)) return false;
         if (!TrackLive::CaptureCar(base, car.Address(), captured, error)) return false;
         if (!TrackOwnership::Read(car.Address() + 0x4d00, &owner, sizeof owner) ||
             owner != reinterpret_cast<uintptr_t>(player)) {

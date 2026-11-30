@@ -1,4 +1,5 @@
 #include "..\FH2-Mod-Platform-TrackLoader-2.9.0\include\fh2mod.h"
+#include "..\FH2-Mod-Platform-TrackLoader-2.9.0\include\fh2mod_l10n.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #endif
 #include "track_mount.h"
 #include "track_browser.h"
+#include "track_browser_language.h"
 #include "track_artwork.h"
 #include "track_update.h"
 #include <winsqlite\winsqlite3.h>
@@ -24,6 +26,7 @@
 #pragma comment(lib, "winsqlite3.lib")
 
 #ifdef TRACKLOADER_STANDALONE
+void RegisterTrackInfoOverlay(const FH2ModApi* api, FH2Mod* mod);
 static constexpr const char* ModName = "TrackLoader";
 static TrackStandalone::Runtime g_standalone;
 #else
@@ -61,7 +64,7 @@ static uintptr_t g_protectedBase = 0;
 static std::string g_protectionError;
 static std::vector<TrackBrowser::Item> g_browser;
 static std::mutex g_updateMutex;
-static std::string g_updateStatus = "Updates: checking GitHub";
+static bool g_updateCheckFinished = false;
 static std::string g_latestRelease;
 
 static std::string Utf8(const wchar_t* text) {
@@ -74,6 +77,9 @@ static std::string Utf8(const wchar_t* text) {
     return result;
 }
 static void Log(const std::string& message) { g_api->log(g_mod, message.c_str()); }
+static const char* BrowserText(const char* key, const char* english) {
+    return fh2_tr(g_api, g_mod, key, english);
+}
 static std::string ManifestText(const std::wstring& manifest, const wchar_t* section, const wchar_t* key) {
     wchar_t text[512] = {};
     const DWORD count = GetPrivateProfileStringW(section, key, L"", text, 512, manifest.c_str());
@@ -104,16 +110,19 @@ static void BrowserOpen(void*, const char*) {
         for (auto& item : items) {
             if (item.repository != "suderek22/FH2_TopGearDLC") continue;
             int comparison = 0;
-            if (g_latestRelease.empty()) item.updateStatus = g_updateStatus;
+            if (g_latestRelease.empty()) item.updateStatus = g_updateCheckFinished ?
+                BrowserText("check_failed", "Updates: GitHub check unavailable") :
+                BrowserText("checking", "Updates: checking GitHub");
             else if (!TrackUpdate::Compare(g_latestRelease, item.version, comparison))
-                item.updateStatus = "Latest release: " + g_latestRelease + " (version comparison unavailable)";
-            else item.updateStatus = (comparison > 0 ? "Update available: " :
-                                      comparison < 0 ? "Installed version newer; latest: " :
-                                      "Up to date: ") + g_latestRelease;
+                item.updateStatus = TrackBrowser::Format(BrowserText("latest",
+                    "Latest release: {0} (version comparison unavailable)"), g_latestRelease);
+            else item.updateStatus = TrackBrowser::Format(comparison > 0 ? BrowserText("update", "Update available: {0}") :
+                comparison < 0 ? BrowserText("newer", "Installed version newer; latest: {0}") :
+                BrowserText("current", "Up to date: {0}"), g_latestRelease);
         }
     }
     if (!g_api->set_page_xaml(g_mod, "Tracks", TrackBrowser::Resources().c_str(),
-                              TrackBrowser::Content(items).c_str(), TrackBrowser::Help().c_str()))
+                              TrackBrowser::Content(items, BrowserText).c_str(), TrackBrowser::Help(BrowserText).c_str()))
         Log("error: could not refresh browser update status");
 }
 static DWORD WINAPI CheckTrackUpdates(void*) {
@@ -122,7 +131,7 @@ static DWORD WINAPI CheckTrackUpdates(void*) {
     {
         std::lock_guard<std::mutex> lock(g_updateMutex);
         g_latestRelease = ok ? tag : "";
-        g_updateStatus = ok ? "Latest GitHub release: " + tag : "Updates: GitHub check unavailable";
+        g_updateCheckFinished = true;
     }
     Log(ok ? "GitHub latest published release: " + tag :
              "error: GitHub release check failed: " + error);
@@ -141,9 +150,9 @@ static const char* BrowserTileTitle(void*, const char*) {
     std::string error;
     if (!BrowserMap(map, error)) {
         Log("error: Tracks tile map observation: " + error);
-        return "Tracks";
+        return BrowserText("title", "Tracks");
     }
-    return map.current == 542 ? "Tracks" : "Return to mainland";
+    return map.current == 542 ? BrowserText("title", "Tracks") : BrowserText("mainland", "Return to mainland");
 }
 static int BrowserReturn(int current, std::string& error) {
     if (current == 549) return FH2_PAGE_MAINLAND;
@@ -193,7 +202,10 @@ static int BrowserButton(void*, const char*, int button) {
     }
     if (button == FH2_BUTTON_Y) {
         queued = session && session->Queue(true, error);
-        if (!session) error = "native track runtime is unavailable";
+        if (!session) {
+            std::lock_guard<std::mutex> lock(g_startupMutex);
+            error = "native track runtime is unavailable (" + g_startup + ")";
+        }
     } else {
         const int selected = g_api->get_page_slot(g_mod, "Tracks", 0);
         if (selected < 0 || static_cast<size_t>(selected) >= g_browser.size()) {
@@ -212,7 +224,10 @@ static int BrowserButton(void*, const char*, int button) {
                         queued = session && session->QueueEntry(track.id, track.arrival, track.lifecycle,
                                                                track.restoreSavingOnReturn, track.timeWeather,
                                                                track.pauseMap, error, track.saveDuringVisit);
-                        if (!session) error = "native track runtime is unavailable";
+                        if (!session) {
+                            std::lock_guard<std::mutex> lock(g_startupMutex);
+                            error = "native track runtime is unavailable (" + g_startup + ")";
+                        }
                         break;
                     }
             }
@@ -255,8 +270,8 @@ static void RegisterBrowser() {
     FH2Page page = {};
     page.size = sizeof page;
     page.key = "Tracks";
-    page.title = "Tracks";
-    page.description = "Storm Island and installed custom tracks.";
+    page.title = BrowserText("title", "Tracks");
+    page.description = BrowserText("description", "Storm Island and installed custom tracks.");
     page.tile = "IslandFeatured";
     page.tab_title = "DLC";
     page.on_open = BrowserOpen;
@@ -265,11 +280,11 @@ static void RegisterBrowser() {
     page.on_tile = BrowserTile;
     if (!g_api->add_page(g_mod, &page) ||
         !g_api->set_page_xaml(g_mod, "Tracks", TrackBrowser::Resources().c_str(),
-                              TrackBrowser::Content(g_browser).c_str(), TrackBrowser::Help().c_str())) {
+                              TrackBrowser::Content(g_browser, BrowserText).c_str(), TrackBrowser::Help(BrowserText).c_str())) {
         Log("error: could not register Tracks browser; native page unavailable");
         return;
     }
-    if (!g_api->set_page_tile_text(g_mod, "Tracks", (std::to_string(g_browser.size()) + " tracks").c_str()))
+    if (!g_api->set_page_tile_text(g_mod, "Tracks", std::to_string(g_browser.size()).c_str()))
         Log("error: Tracks browser tile text unavailable; use the local IslandFeatured platform build");
     Log("Tracks browser registered; native UI/texture validation pending");
 }
@@ -361,6 +376,27 @@ static bool VerifyDatabase(const Track& track, std::string& error) {
     if (db) sqlite3_close(db);
     return verified;
 }
+static bool g_testBypassSaveProtection = false;
+static bool g_disableTrackBorders = false;
+
+static void PublishGarageMapProfiles(const std::wstring& mods) {
+    if (!g_api->set_file) return;
+    const struct { const wchar_t* filename; const char* destination; } profiles[] = {
+        {L"MapProfileHud.xml", "UI\\MapProfileHud.xml"},
+        {L"MapProfilePauseMenu.xml", "UI\\MapProfilePauseMenu.xml"},
+        {L"MapProfileTest.xml", "UI\\MapProfileTest.xml"},
+    };
+    for (const auto& profile : profiles) {
+        TrackMedia::MappedFile file;
+        const auto path = mods + L"\\TrackLoaderMapProfiles\\" + profile.filename;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        std::string error;
+        if (!TrackMedia::PlainPath(path, error) || !file.Open(path, error) || file.size > 1024 * 1024 ||
+            !g_api->set_file(g_mod, profile.destination, file.data, file.size))
+            Log(std::string("error: could not publish ") + profile.destination);
+    }
+}
+
 static DWORD WINAPI ProtectSession(void* argument) {
     std::unique_ptr<std::wstring> manifest(static_cast<std::wstring*>(argument));
     Log("waiting for FH2 game code; time spent in the Azimuth launcher has no timeout");
@@ -379,11 +415,53 @@ static DWORD WINAPI ProtectSession(void* argument) {
 #endif
     auto driver = new TrackSession::Driver;
     g_session.store(driver);
-    if (!driver->Protect(g_api, g_mod, g_protectedBase, g_protectionError))
+    if (!driver->Protect(g_api, g_mod, g_protectedBase, g_protectionError, g_testBypassSaveProtection))
         StartupFailure(g_protectionError);
-    else g_api->set_notice(g_mod, "Custom tracks: SAVING DISABLED\nSaving resumes only after a verified mainland return");
+    else if (!g_testBypassSaveProtection) g_api->set_notice(g_mod, "Custom tracks: SAVING DISABLED\nSaving resumes only after a verified mainland return");
     return 0;
 }
+// Offline loads use the same presentation manager as the stock native showroom shortcut.
+static void StudioOutpostRequest(FH2Context* ctx, void* stockRoomControl) {
+    TrackLive::MapState map;
+    std::string error;
+    if (!TrackLive::CaptureMap(g_protectedBase, map, error) || map.current != 10000) return;
+    int trackId = 0;
+    unsigned char loadGate = 0;
+    if (!TrackOwnership::Read(ctx->rbx + 0x60, &trackId, sizeof trackId) ||
+        !TrackOwnership::Read(ctx->rax + 0x318c, &loadGate, sizeof loadGate)) return;
+    Log("Dunsfold XML LoadHomespace: track=" + std::to_string(trackId) +
+        " gate=" + std::to_string(loadGate));
+    if (trackId != 310 || loadGate) return;
+    uintptr_t presentation = 0;
+    if (!TrackOwnership::Read(g_protectedBase + 0x34e4580, &presentation, sizeof presentation) ||
+        !presentation) {
+        Log("Dunsfold studio: native homespace presentation is unavailable");
+        return;
+    }
+    const int requestedTrack = stockRoomControl ? 308 : trackId;
+    reinterpret_cast<void(*)(void*, int, bool)>(g_protectedBase + 0xb5abf0)(
+        reinterpret_cast<void*>(presentation), requestedTrack, false);
+    Log("Dunsfold studio: issued offline homespace request for track " + std::to_string(requestedTrack));
+}
+
+static void InstallGarageTrace() {
+    const std::wstring path = std::wstring(g_api->game_dir) + L"\\mediaoverride\\stripped\\gamedbRC.slt";
+    const std::string filename = Utf8(path.c_str());
+    sqlite3* db = nullptr;
+    sqlite3_stmt* rows = nullptr;
+    if (sqlite3_open_v2(filename.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK &&
+        sqlite3_prepare_v2(db, "SELECT Id, EnvironmentId, MediaName FROM Tracks", -1, &rows, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(rows) == SQLITE_ROW) {
+            const auto* media = reinterpret_cast<const char*>(sqlite3_column_text(rows, 2));
+            TrackGarageTrace::registrations.emplace(sqlite3_column_int(rows, 0),
+                TrackGarageTrace::Registration{sqlite3_column_int(rows, 1), media ? media : ""});
+        }
+    }
+    if (rows) sqlite3_finalize(rows);
+    if (db) sqlite3_close(db);
+    TrackGarageTrace::Install(g_api, g_mod, g_protectedBase);
+}
+
 static DWORD WINAPI StartSession(void*) {
     std::string error;
     if (!g_protectionThread || WaitForSingleObject(g_protectionThread, INFINITE) != WAIT_OBJECT_0) {
@@ -427,6 +505,49 @@ static DWORD WINAPI StartSession(void*) {
             }
         }
         if (!mounted) { StartupFailure("experimental pack has no archives to mount"); return 0; }
+        const bool studioOutpost = std::any_of(g_tracks.begin(), g_tracks.end(), [](const Track& track) {
+            return track.experimental && track.id == 10000 &&
+                GetPrivateProfileIntW(L"Experimental", L"StudioOutpost", 0, track.manifest.c_str()) == 1;
+        });
+        if (studioOutpost) {
+            const auto install = [](uintptr_t site, const char* name, const unsigned char* signature,
+                                    size_t size, FH2InstructionFn callback, void* user = nullptr) {
+                unsigned char actual[12] = {};
+                if (size > sizeof actual || !TrackOwnership::Read(g_protectedBase + site, actual, size) ||
+                    memcmp(actual, signature, size) || !g_api->hook_instruction) return false;
+                const auto hook = g_api->hook_instruction(g_mod, name,
+                    reinterpret_cast<void*>(g_protectedBase + site), callback, user);
+                return hook && g_api->enable_hooks(g_mod, hook);
+            };
+            const unsigned char load[] = {0x80,0xb8,0x8c,0x31,0,0,0,0x74,0x4f};
+            static bool stockRoomControl = std::any_of(g_tracks.begin(), g_tracks.end(), [](const Track& track) {
+                return track.experimental && track.id == 10000 &&
+                    GetPrivateProfileIntW(L"Experimental", L"StudioStockRoomControl", 0, track.manifest.c_str()) == 1;
+            });
+            if (!install(0x8adfc3, "Dunsfold outpost offline homespace", load, sizeof load, StudioOutpostRequest,
+                         stockRoomControl ? &stockRoomControl : nullptr)) {
+                StartupFailure("native Dunsfold outpost homespace hook unavailable");
+                return 0;
+            }
+            const auto gameDir = g_api->game_dir ? g_api->game_dir : L"";
+            for (const auto* path : {
+                "game:\\media\\tracks\\homespace04\\bin.zip",
+                "game:\\media\\tracks\\homespace04\\geochunk0.minizip",
+                "game:\\media\\tracks\\homespace04\\geochunk1.minizip",
+                "game:\\media\\tracks\\homespace04\\geochunk2.minizip"}) {
+                std::string resolved;
+                if (!mounter.Mount(path, gameDir, resolved, error)) {
+                    StartupFailure("studio archive mount failed: " + error);
+                    return 0;
+                }
+                Log(std::string("mounted studio ") + path + " from " + resolved);
+            }
+        }
+        if (g_disableTrackBorders || studioOutpost || std::any_of(g_tracks.begin(), g_tracks.end(), [](const Track& track) {
+                return track.experimental && GetPrivateProfileIntW(
+                    L"Experimental", L"GarageTrace", 0, track.manifest.c_str()) == 1;
+            }))
+            InstallGarageTrace();
     }
 #ifdef TRACKLOADER_STANDALONE
     const auto cooperation = g_standalone.Services();
@@ -438,15 +559,17 @@ static DWORD WINAPI StartSession(void*) {
         return 0;
     }
 #endif
+    std::vector<int> detectedTrackIds;
+    for (const auto& track : g_tracks) detectedTrackIds.push_back(track.id);
     auto driver = g_session.load();
     if (!driver || !driver->Initialize(g_api, g_mod, g_protectedBase, cooperation, first->id, first->arrival, error,
-                                      first->restoreSavingOnReturn, first->lifecycle, first->saveDuringVisit)) {
+                                      first->restoreSavingOnReturn, first->lifecycle, first->saveDuringVisit, detectedTrackIds)) {
         if (!driver) error = "early native protection driver unavailable";
         Log("error: " + error);
         return 0;
     }
     driver->EnableDeferredHooks();
-    if (!first->saveDuringVisit) g_api->set_notice(g_mod, first->restoreSavingOnReturn ?
+    if (!g_testBypassSaveProtection && !first->saveDuringVisit) g_api->set_notice(g_mod, first->restoreSavingOnReturn ?
         "Custom tracks: SAVING DISABLED\nSaving resumes after verified mainland return" :
         "Custom tracks: SAVING DISABLED\nDisable track activation and restart to restore saving");
     return 0;
@@ -599,7 +722,15 @@ static void RegisterTrackRows(const std::wstring& root) {
         if (!TrackMedia::PlainPath(path, error) || !sql.Open(path, error) ||
             sql.size >= 1024 * 1024 || !TrackMedia::Sha256(sql, digest, error) ||
             digest != Utf8(field(L"Experimental", L"RegistrationSha256").c_str())) continue;
-        const std::string statements(static_cast<const char*>(sql.data), sql.size);
+        std::string statements(static_cast<const char*>(sql.data), sql.size);
+        if (g_disableTrackBorders) {
+            // Raise only the route-deviation thresholds. Falling out of the
+            // world is handled by the simulation's existing recovery path.
+            statements += "\nUPDATE Tracks SET StrayWarningDistance = 1000000000, "
+                          "StrayTeleportDistance = 1000000000 WHERE id = " + std::to_string(id) +
+                          " AND EnvironmentId = " + std::to_string(environment) + ";\n";
+            Log("debug: off-route warning and teleport disabled for track " + std::to_string(id));
+        }
         g_api->add_sql(g_mod, statements.c_str());
         g_earlyRegistrations.push_back({manifest, digest, id, environment, name});
         Log("queued early database registration for track " + std::to_string(id));
@@ -673,18 +804,6 @@ static void DiscoverTracks(const std::wstring& root) {
             wchar_t armed[16] = {}, legacyArmed[16] = {};
             GetPrivateProfileStringW(L"Experimental", L"SessionOnly", L"", legacyArmed, 16, path.c_str());
             GetPrivateProfileStringW(L"Experimental", L"Enabled", legacyArmed, armed, 16, path.c_str());
-            if (experimental && localDlc &&
-                !wcscmp(armed, L"1") && !g_protectionThread && g_api->wait_for_code &&
-                g_api->wait_for_mods && g_api->get_interface && g_api->add_sql &&
-                g_api->apply_database && g_api->set_notice) {
-                auto manifest = std::make_unique<std::wstring>(path);
-                g_protectionThread = CreateThread(nullptr, 0, ProtectSession, manifest.get(), 0, nullptr);
-                if (!g_protectionThread) {
-                    StartupFailure("cannot start early protection worker: " + std::to_string(GetLastError()));
-                    continue;
-                }
-                manifest.release();
-            }
             wchar_t directory[80] = {}, hash[80] = {};
             GetPrivateProfileStringW(L"Media", L"Directory", L"", directory, 80, path.c_str());
             GetPrivateProfileStringW(L"Media", L"CatalogSha256", L"", hash, 80, path.c_str());
@@ -811,6 +930,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     info.offline_only = 1;
     g_mod = api->register_mod(&info);
     if (!g_mod) return 0;
+    TrackBrowserLanguage::Register(api, g_mod);
     if (api->get_interface && api->publish_interface) {
         if (api->get_interface(RuntimeInterface, 1)) {
             Log("error: another TrackLoader variant owns this process; install only TrackLoader or TrackLoaderCPS");
@@ -825,10 +945,22 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     Log("runtime=" + Utf8(api->azimuth_dir) +
         "; custom track and visit files publish through Mount\\mediaoverride; track archives mount natively at runtime");
     const std::wstring mods = std::wstring(api->azimuth_dir) + L"\\fh2-mods";
+    g_testBypassSaveProtection = GetPrivateProfileIntW(
+        L"Debug", L"BypassNativeSaveProtection", 1, (mods + L"\\TrackLoader.ini").c_str()) == 1;
+    g_disableTrackBorders = GetPrivateProfileIntW(
+        L"Debug", L"DisableTrackBorders", 0, (mods + L"\\TrackLoader.ini").c_str()) == 1;
+    TrackGarageTrace::sampleOffRouteResets = g_disableTrackBorders;
+    PublishGarageMapProfiles(mods);
     if (api->add_sql && api->apply_database) {
         RegisterTrackRows(mods + L"\\CustomTracks");
         RegisterTrackRows(mods + L"\\TrackPacks");
         if (!g_earlyRegistrations.empty()) {
+            if (api->wait_for_code && api->wait_for_mods && api->get_interface && api->set_notice) {
+                auto manifest = std::make_unique<std::wstring>(g_earlyRegistrations.front().manifest);
+                g_protectionThread = CreateThread(nullptr, 0, ProtectSession, manifest.get(), 0, nullptr);
+                if (g_protectionThread) manifest.release();
+                else StartupFailure("cannot start early protection worker: " + std::to_string(GetLastError()));
+            }
             api->apply_database(g_mod);
             Log("early track database pass finished; starting media validation");
         }
@@ -843,13 +975,16 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
         break;
     }
     RegisterBrowser();
+#ifdef TRACKLOADER_STANDALONE
+    RegisterTrackInfoOverlay(api, g_mod);
+#endif
     for (const auto& item : g_browser) {
         if (item.repository != "suderek22/FH2_TopGearDLC") continue;
         HANDLE updateThread = CreateThread(nullptr, 0, CheckTrackUpdates, nullptr, 0, nullptr);
         if (updateThread) CloseHandle(updateThread);
         else {
             std::lock_guard<std::mutex> lock(g_updateMutex);
-            g_updateStatus = "Updates: GitHub check unavailable";
+            g_updateCheckFinished = true;
             Log("error: could not start GitHub release check: " + std::to_string(GetLastError()));
         }
         break;

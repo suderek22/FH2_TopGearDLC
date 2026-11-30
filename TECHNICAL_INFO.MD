@@ -1,6 +1,6 @@
 # FM5 Top Gear to FH2: technical implementation reference
 
-Documented on 9 November 2026. Project: TrackLoader / TrackLoaderCPS.
+Updated for TrackLoader 0.7.4 on 30 November 2026. Project: TrackLoader / TrackLoaderCPS.
 
 This document describes the actual conversion, native runtime, experiments, and
 confirmed fixes in this workspace. It is not a claim that arbitrary FM5 tracks
@@ -10,6 +10,8 @@ dependencies, runtime decisions, issue-resolution chain, and every node call in
 the current generated custom stateflow.
 
 ## Contents
+
+- [Changes in 0.7.4](#changes-in-074)
 
 1. [Current result and evidence boundaries](#1-current-result-and-evidence-boundaries)
 2. [Source, destination, and identities](#2-source-destination-and-identities)
@@ -36,6 +38,30 @@ the current generated custom stateflow.
 23. [Issue-resolution reference](#23-issue-resolution-reference)
 24. [Remaining limitations](#24-remaining-limitations)
 25. [Code and evidence index](#25-code-and-evidence-index)
+
+## Changes in 0.7.4
+
+### Dunsfold world and props
+
+- The release media restores the tested standing and destructible airport signs and yellow runway lights. Native placement cells and the Dunsfold placement library bind each converted instance to a native draw template. The templates use native instanced vertex layouts, per-model LOD bounds, and zone resource requests. The destructible sign templates carry native rigid-body definitions. The runway lights use the corrected amber swatch and texture bindings. See [build_smashable_props.py](build_smashable_props.py) and the release pack's `media.json` for the model, placement, and resource IDs.
+- The concrete donor pass rebinds the helipad concrete surface to a compatible material with matching streamed texture slots. See the `helipad_concrete_donor` record in the release pack's `media.json`.
+
+### In-world Garage
+
+- The entrance and its Garage markers are near X 357, Z 233. The floating label uses the festival activation provider with a 60 m range and the stock prompt handoff. The HUD minimap and world map use the Garage artwork at half size. Only the Dunsfold marker types use the smaller symbolizers.
+- The Garage is an in-world presentation on Dunsfold track 10000. Its local route 5001 applies the interior presentation and uses the native Garage menu and camera cutscene. The `car_place` locator in `ribbon_00/Locators.xml` and the entrance fallback request X 1040, Y -1.85, Z 80 on the helipad. The route waypoints use the same site.
+- Entry stores the driving pose, repositions the preview car, and enables world rendering for the menu. Back stops the cutscene, restores the free-roam presentation and saved pose, and resets the camera before showing the driving HUD. The entry still waits for streaming to settle. The exit resumes without the streaming wait that held the camera at the preview position for about 60 seconds.
+
+### Saving and diagnostics
+
+- The shipped INI enables `BypassNativeSaveProtection=1`. With the save sanitizer armed, normal saves can proceed during a custom visit. The native track-swap observer records the actual custom track for the running session and writes `LastTrackVisited=542` to the player state for the next boot. The save pose getters supply the mainland Airport position and heading. A save made while driving a custom track therefore resumes on the mainland at the Airport, including when the custom pack is absent. See [track_save_sanitize.h](track_save_sanitize.h).
+- Setting `BypassNativeSaveProtection=0` selects the guarded path described in section 16. With the bypass selected, entry requires the sanitizer to arm successfully. The sanitizer covers the saved track and pose fields. Other career and profile data follow native saving.
+- The track info overlay defaults to off. `DisableTrackBorders=1` is a restart-time debug option for TrackLoader-managed visits. It raises the route-deviation thresholds and disables native Hand of God recovery for the player car, including fall resets. It restores the car's previous recovery setting when the visit ends. The option defaults to off.
+
+### Track browser localization
+
+- Mod Platform 2.9.1 supplies the language and translation catalogue APIs. The browser localizes its headings, controller hints, metadata labels, travel status, and update messages when the page opens. Proper names and version strings come from the track manifests. The featured tile uses a localized title and a numeric subtitle.
+- The release covers English and British English, Polish, Brazilian Portuguese, German, French, Spanish for Spain and Mexico, Italian, Japanese, Korean, Traditional Chinese, Czech, Hungarian, Russian, and Dutch. Custom XAML uses lowercase hexadecimal character references for non-ASCII text. The Japanese, Korean, Russian, and Traditional Chinese text was checked against the game's fallback glyph tables. Traditional Chinese uses the available Anthem and DFYuanMedium-B5 glyphs. See [track_browser_language.h](track_browser_language.h).
 
 ## 1. Current result and evidence boundaries
 
@@ -1503,7 +1529,7 @@ heading is not a completion requirement.
 **Storm Island is different:** its native mainland return is left intact and
 does not receive an Airport position override.
 
-### Save protection is not a career rollback
+### Guarded saving with the bypass disabled
 
 The early protection worker starts before slow pack hashing/publication.
 It waits for game code without a launcher-time deadline, and the startup worker

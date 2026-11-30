@@ -117,20 +117,19 @@ class Runtime {
     }
 public:
     bool Initialize(const FH2ModApi* platform, FH2Mod* owner, uintptr_t image, std::string& error) {
-        const unsigned char tick[] = {0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x70};
         const unsigned char readiness[] = {0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10};
-        unsigned char actual[sizeof tick] = {};
+        unsigned char actual[sizeof readiness] = {};
         if (Instance() || !platform || !platform->hook_function || !owner || !image ||
-            !TrackOwnership::Read(image + 0x964810, actual, sizeof actual) ||
-            memcmp(actual, tick, sizeof tick) ||
             !TrackOwnership::Read(image + 0x963560, actual, sizeof actual) ||
             memcmp(actual, readiness, sizeof readiness)) {
-            error = "standalone native tick services unavailable or signatures unsupported";
+            error = "standalone native tick services or pause-readiness signature unavailable";
             return false;
         }
         api = platform;
         mod = owner;
         base = image;
+        // The platform validates the original function and chains registered
+        // hooks. Its live entry bytes can already contain another mod's detour.
         if (!api->hook_function(mod, "TrackLoader native free-roam dispatch",
                 reinterpret_cast<void*>(base + 0x964810), reinterpret_cast<void*>(Poll),
                 reinterpret_cast<void**>(&original)) || !original) {
