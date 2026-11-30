@@ -1,13 +1,13 @@
 # TrackLoader / Top Gear port: complete logical node graph
 
-Companion to [TECHNICAL_INFO.MD](TECHNICAL_INFO.MD), documented 9 November 2026.
+Companion to [TECHNICAL_INFO.MD](TECHNICAL_INFO.MD), updated for the 0.7.4 release on 30 November 2026.
 Open this file in a Markdown preview with Mermaid support.
 
 ## Scope and legend
 
 These graphs cover all major conversion components, the accepted media
 post-processing chain, runtime eligibility/ownership, browser navigation,
-and **all 61 node calls across the four generated custom stateflow states**.
+and **all 94 node calls across the eight shipped custom stateflow states**.
 Repeated state calls are separate nodes where execution requires them.
 
 This is not a dump of every mesh vertex, all 288 zones, or all engine-internal
@@ -18,9 +18,9 @@ call inventory is represented in section 4.
 - Solid arrows: data dependency or ordered execution.
 - Dashed arrows: validation, cross-reference, optional path, or return to caller.
 - Branch labels: explicit runtime or readiness decisions.
-- Rejected experiments are segregated from the accepted path.
+- Diagnostic branches show where an experiment diverged from the release media.
 - `E`, `R`, `M`, and `W` prefixes identify entry, return, mainland resume, and
-  locator wait calls. Their numeric order matches [build_visit.py](build_visit.py).
+  locator wait calls. The Garage uses the G and P prefixes. Call order follows the shipped XML.
 
 ## 1. Source-to-package dependency graph
 
@@ -108,15 +108,15 @@ flowchart TB
     ENV --> MEDIA
 
     POST["Accepted post-process chain: section 2"]
-    FINAL["media-v32: 15 files + media.catalog"]
-    VISIT["build_visit.py: 5 lifecycle resources + media.catalog"]
+    FINAL["0.7.4 world media: 19 files + media.catalog"]
+    VISIT["6 lifecycle resources + visit catalog"]
     SQL["build_dlc.py: additive Tracks/Environments SQL"]
     SESSION["build_session.py: persistent experimental pack"]
     ART["build_thumbnails.py + XG / BC7 converter"]
     ARTOUT["browser poster/logo and Browser hashes"]
     PACK["CustomTracks/TopGear: manifest + SQL + media + visit + optional art"]
     DLL["build.bat: TrackLoader.dll OR TrackLoaderCPS.dll"]
-    PLATFORM["Paired modified FH2 Mod Platform / DWrite.dll"]
+    PLATFORM["Custom FH2 Mod Platform 2.9.1 / DWrite.dll"]
     RUNTIME["Runtime discovery/publication/native mounts: section 3"]
 
     MEDIA --> POST --> FINAL
@@ -129,6 +129,13 @@ flowchart TB
     REFART --> ART --> ARTOUT
     SESSION --> PACK
     ARTOUT --> PACK
+    GARAGE["Dunsfold route 5001, preview locator, Garage flow and entity bindings"]
+    MAP["Half-size Garage markers in HUD and pause-map profiles"]
+    LOCALE["Browser locale catalogues and XAML generator"]
+    GARAGE --> VISIT
+    GARAGE --> FINAL
+    MAP --> PACK
+    LOCALE --> DLL
     PACK --> RUNTIME
     DLL --> RUNTIME
     PLATFORM --> RUNTIME
@@ -172,11 +179,15 @@ flowchart TB
     V31["v31: 32 audited mixed runway marking repairs"]
     V32["v32: 4 normal reconstruction sqrt guards"]
     VERIFIED["Confirmed media-v32 hash pinned; original paint textures restored"]
+    V073["0.7.3 world includes mirrored scenery and expanded map coverage"]
+    PROPS["Restore standing and destructible airport signs and yellow runway lights"]
+    HELIPAD["Helipad concrete donor and matching streamed texture slots"]
+    V074["0.7.4 catalog adds Garage route and locator data"]
 
     BASE --> V8 --> V9 --> V10 --> V11 --> V12 --> V13
     V13 --> V15 --> V16 --> V17 --> V18 --> V19 --> V20
     V20 --> V21 --> V22 --> V23 --> V24 --> V25 --> V26
-    V26 --> SHADOW --> V27 --> V28 --> V29 --> V30 --> V31 --> V32 --> VERIFIED
+    V26 --> SHADOW --> V27 --> V28 --> V29 --> V30 --> V31 --> V32 --> VERIFIED --> V073 --> PROPS --> HELIPAD --> V074
 
     V14["v14 rejected: instance Direct0 slot 0 to AO slot 2"]
     PALETTE["Diagnostics only: family palette / solid RGB shaders"]
@@ -210,7 +221,7 @@ flowchart TB
     DIAGNOSTIC["Blocked/disabled pack: diagnostics only, no travel"]
     EARLY["Early code-ready native save/profile protection"]
     VALIDATE["Verify IDs, namespaces, catalog hashes and all files"]
-    DB["Additive SQL + actual override-database verification"]
+    DB["Apply early additive SQL; verify actual override database"]
     PUBLISH["set_file publication to actual Mount/mediaoverride"]
     MOUNT["Native archive mounts: bin.zip + GeoChunk0"]
     FLOW["Compile/ensure owned additive stateflow registry"]
@@ -222,17 +233,20 @@ flowchart TB
     REQUEST["Queue selected track request"]
     CHECK{"Settled 542 + gameplay ready + idle jobs + observed profile?"}
     PIN["Capture/pin group, player, car, machine and profile identities"]
-    LEASE["Acquire exclusive native-tick lease; hold save gate"]
+    LEASE["Acquire exclusive native-tick lease"]
+    SAVE_MODE{"Default bypass enabled or visiting save opt-in?"}
+    SANITIZE["Arm 542 and mainland Airport pose sanitizer"]
+    GUARD["Use native save gate during visit"]
     ENTERING["Driver Entering: scoped SwapTrack + entry flow"]
     ENTERCHECK{"Actual target settled + one swap/restore + owned flow complete?"}
     PRESET["Apply configured time/weather after verified custom entry"]
-    DRIVING["Driver Driving: original input poll allowed"]
+    DRIVING["Driver Driving: input poll, pause map and optional border override"]
     RETURNREQUEST["Request return; no direct custom-to-custom swap"]
     RETURNING["Release preset; native mainland staging + dedicated resume"]
     RETURNCHECK{"542 + Airport within 0.25 m + valid pose + owners/jobs verified?"}
     RESTORE["Restore captured pre-entry time/weather"]
-    SAVING{"RestoreSavingOnReturn opted in?"}
-    RELEASE["Release save protection and dispatch lease"]
+    SAVING{"Bypass or pack opts into restoring native saves?"}
+    RELEASE["Disarm sanitizer; release dispatch lease and allow native saving"]
     KEEP["Keep save protection; release dispatch lease"]
     FAILED["Driver Failed: explicit error; protection remains if held"]
     TIMEOUT["180 s timeout / ownership or native failure"]
@@ -249,7 +263,11 @@ flowchart TB
     HUB --> READY
     READY --> REQUEST --> CHECK
     CHECK -- no --> READY
-    CHECK -- yes --> PIN --> LEASE --> ENTERING --> ENTERCHECK
+    CHECK -- yes --> PIN --> LEASE --> SAVE_MODE
+    SAVE_MODE -- yes --> SANITIZE --> ENTERING
+    SAVE_MODE -- guarded --> GUARD --> ENTERING
+    SANITIZE -. failure in bypass mode .-> FAILED
+    ENTERING --> ENTERCHECK
     ENTERCHECK -- not yet --> ENTERING
     ENTERCHECK -- yes --> PRESET --> DRIVING --> RETURNREQUEST --> RETURNING
     RETURNING --> RETURNCHECK
@@ -270,24 +288,29 @@ media validation run sequentially. Early protection deliberately runs in paralle
 The source driver also has **Unavailable** before initialization; Failed is not
 silently reset to Ready after a native error.
 
+With the release default `BypassNativeSaveProtection=1`, TrackLoader requires the sanitizer before entering a custom track. Native saves made during the visit record `LastTrackVisited=542` and serialize the Airport pose. The live map ID stays at the custom track until a real return.
+
+`DisableTrackBorders=1` is an opt-in debug setting. It raises custom-track route-deviation limits and disables Hand of God resets for the current custom-visit car, including fall recovery. The driver restores the previous recovery setting on return. The overlay and border override both default to off.
+
 ## 4. Complete custom native stateflow
 
-Source: [build_visit.py](build_visit.py), `flow("TopGearCPS")`.
-The generated custom stategroup has four states:
+The first four states originate in [build_visit.py](build_visit.py). The Garage states are installed by [build_dunsfold_garage.py](homespace_track/build_dunsfold_garage.py). This inventory follows the released [trackloadercps.xml](TrackLoader_TopGear_0.7.4_platform-2.9.1/fh2-mods/CustomTracks/TopGear/visit/mediaoverride/stateflow/trackloadercps.xml).
 
-| State | Node calls | Behaviors |
+| State | Node calls | Native behaviors |
 |---|---:|---|
-| enter | 27 | GameControlWrapper, BlockPauseEntryWrapper, DisableMicroSaveWrapper |
-| return_mainland | 14 | Same transition wrappers |
-| resume_mainland | 18 | GameControlWrapper, BlockPauseEntryWrapper, DisableMicroSaveWrapper |
-| wait_locators | 2 | Native condition and next-frame loop |
-| Total | **61** | Wrapper behavior shown separately below |
+| `enter` | 28 | GameControlWrapper, BlockPauseEntryWrapper, DisableMicroSaveWrapper |
+| `return_mainland` | 14 | GameControlWrapper, BlockPauseEntryWrapper, DisableMicroSaveWrapper |
+| `resume_mainland` | 19 | GameControlWrapper, BlockPauseEntryWrapper, DisableMicroSaveWrapper |
+| `wait_locators` | 2 | None |
+| `dunsfold_garage` | 29 | GameControlWrapper, SystemSpeechEventWrapper, NetworkForceLocalCarToPrivateUniverseWrapper |
+| `show_dunsfold_garage_route` | 0 | ComponentMethodCall |
+| `show_dunsfold_freeroam_route` | 0 | ComponentMethodCall |
+| `place_dunsfold_garage_car` | 2 | None |
+| **Total** | **94** | Behaviors shown separately |
 
-Transition wrappers set GameControlWrapper force_take_control=false,
-allow_failure=true, with onFailedToTakeControl handling. Native failure is not
-drawn as a successful continuation. The player car is kept loaded across swaps.
+The transition wrappers stay in the XML. The runtime applies the selected save policy when dispatching them. The player car is kept loaded across track swaps.
 
-### 4.1 Enter TopGearCPS: every node, in order
+### 4.1 Enter Dunsfold
 
 ```mermaid
 flowchart TB
@@ -320,27 +343,28 @@ flowchart TB
     E25["global.start_driving"]
     E26["global.enable_car_control"]
     E27["global.release_parking_brake_human"]
-    EEND["Check owned native entry; then Driver Driving"]
-
-    EROOT --> EWRAP --> E01 --> E02 --> E03 --> E04 --> E05 --> E06
-    E06 --> E07 --> E08 --> E09 --> E10 --> E11 --> E12 --> E13 --> E14
-    E14 --> E15 --> E16 --> E17 --> E18 --> E19 --> E20 --> E21
-    E21 --> E22 --> E23 --> E24 --> E25 --> E26 --> E27 --> EEND
+    E28["global.load_entity_group"]
+    EEND["Verify owned entry and enable custom free roam"]
+    EROOT --> EWRAP --> E01 --> E02 --> E03 --> E04 --> E05
+    E05 --> E06 --> E07 --> E08 --> E09 --> E10 --> E11
+    E11 --> E12 --> E13 --> E14 --> E15 --> E16 --> E17
+    E17 --> E18 --> E19 --> E20 --> E21 --> E22 --> E23
+    E23 --> E24 --> E25 --> E26 --> E27 --> E28 --> EEND
 ```
 
-Call parameters not duplicated in the labels:
+- E02 passes `snapshot=BASE_Loading`.
+- E03 passes `loading_reason=empty`.
+- E08 passes `wait=true`.
+- E09 passes `track_name=TopGearCPS`, `ribbon=0`.
+- E11 passes `entity_group_file=entities_trackloadercps_static_route`, `wait_for_state_machine_exit=false`, `allow_replace_if_group_exists=true`.
+- E19 passes `start_recording_replay=false`.
+- E20 passes `snapshot=BASE_Loading`.
+- E21 passes `force=false`.
+- E28 passes `entity_group_file=entities_trackloadercps_native_race`, `wait_for_state_machine_exit=false`, `allow_replace_if_group_exists=true`.
 
-- E02/E20: snapshot BASE_Loading.
-- E03: empty loading_reason.
-- E08: wait=true; owned instruction scope sets track 10000 and recorded arrival.
-- E09: track_name=TopGearCPS, ribbon=0.
-- E11: entities_trackloadercps_static_route, wait_for_state_machine_exit=false,
-  allow_replace_if_group_exists=true.
-- E13: scoped position/facing restore.
-- E19: start_recording_replay=false.
-- E21: force=false.
+E08 uses the scoped Dunsfold track ID and arrival pose. E28 loads the native-race entity group, which supplies the Garage prompt and the route entities.
 
-### 4.2 Return from custom map: every node, in order
+### 4.2 Return to mainland
 
 ```mermaid
 flowchart TB
@@ -360,24 +384,21 @@ flowchart TB
     R12["wait_locators"]
     R13["career_swap.finish_swap"]
     R14["global.load_entity_group"]
-    REND["Mainland entity autostarts trackloadercps.resume_mainland"]
-
-    RROOT --> RWRAP --> R01 --> R02 --> R03 --> R04 --> R05 --> R06
-    R06 --> R07 --> R08 --> R09 --> R10 --> R11 --> R12 --> R13 --> R14 --> REND
+    REND["Mainland entity starts resume_mainland"]
+    RROOT --> RWRAP --> R01 --> R02 --> R03 --> R04 --> R05
+    R05 --> R06 --> R07 --> R08 --> R09 --> R10 --> R11
+    R11 --> R12 --> R13 --> R14 --> REND
 ```
 
-Parameters:
+- R02 passes `snapshot=BASE_Loading`.
+- R03 passes `loading_reason=empty`.
+- R10 passes `wait=true`.
+- R11 passes `track_name=Anthem`, `ribbon=0`.
+- R14 passes `entity_group_file=entities_trackloadercps_mainland`, `wait_for_state_machine_exit=false`, `allow_replace_if_group_exists=true`.
 
-- R02: snapshot BASE_Loading.
-- R03: empty loading_reason.
-- R10: wait=true; scoped mainland/Airport target.
-- R11: track_name=Anthem, ribbon=0.
-- R14: entities_trackloadercps_mainland, wait_for_state_machine_exit=false,
-  allow_replace_if_group_exists=true.
-- The previously loaded static route contains a real Mainland TrackSwapComponent
-  and WorldPosition 425.574,110.821,-1478.082.
+The static route supplies the Mainland TrackSwapComponent with Airport position X 425.574, Y 110.821, Z ?1478.082.
 
-### 4.3 Dedicated mainland resume: every node, in order
+### 4.3 Resume at the Airport
 
 ```mermaid
 flowchart TB
@@ -390,46 +411,125 @@ flowchart TB
     M05["global.reset_camera_to_player"]
     M06["global.enable_track_streaming"]
     M07["global.wait_for_streaming_around_local_human_car"]
-    M08["global.clear_mulligan_key_frames"]
-    M09["global.start_time"]
-    M10["global.unpause_weather"]
-    M11["global.disable_mixer_snapshot"]
-    M12["global.fade_in"]
-    M13["ui_screens.show_hud_and_continue"]
-    M14["global.resume_all_huds"]
-    M15["global.start_race"]
-    M16["global.start_driving"]
-    M17["global.enable_car_control"]
-    M18["global.release_parking_brake_human"]
-    MEND["Verify Airport, ownership, native jobs, then apply save-release policy"]
-
-    MROOT --> MWRAP --> M01 --> M02 --> M03 --> M04 --> M05 --> M06
-    M06 --> M07 --> M08 --> M09 --> M10 --> M11 --> M12 --> M13
-    M13 --> M14 --> M15 --> M16 --> M17 --> M18 --> MEND
+    M08["global.ai_spawning_enable_immediate"]
+    M09["global.clear_mulligan_key_frames"]
+    M10["global.start_time"]
+    M11["global.unpause_weather"]
+    M12["global.disable_mixer_snapshot"]
+    M13["global.fade_in"]
+    M14["ui_screens.show_hud_and_continue"]
+    M15["global.resume_all_huds"]
+    M16["global.start_race"]
+    M17["global.start_driving"]
+    M18["global.enable_car_control"]
+    M19["global.release_parking_brake_human"]
+    MEND["Verify map, pose and save state"]
+    MROOT --> MWRAP --> M01 --> M02 --> M03 --> M04 --> M05
+    M05 --> M06 --> M07 --> M08 --> M09 --> M10 --> M11
+    M11 --> M12 --> M13 --> M14 --> M15 --> M16 --> M17
+    M17 --> M18 --> M19 --> MEND
 ```
 
-M02 restores the owned Airport pose. M08 uses start_recording_replay=false.
-M11 uses BASE_Loading; M12 uses force=false. Airport heading need only be valid,
-not match a fixed desired heading. Release is conditional, not an unconditional
-consequence of reaching M18.
+- M09 passes `start_recording_replay=false`.
+- M12 passes `snapshot=BASE_Loading`.
+- M13 passes `force=false`.
 
-### 4.4 Shared locator wait: every node and branch
+M02 restores the owned Airport pose. M08 restores AI spawning. Once the return is verified, the driver releases the native dispatch lease.
+
+### 4.4 Wait for native locators
 
 ```mermaid
 flowchart TB
     WROOT["trackloadercps.wait_locators"]
     W01["track_swap.is_locators_module_ready"]
     W02["global.wait_for_next_frame"]
-    WEXIT["Return to calling enter / return_mainland flow"]
+    WEND["Return to the caller"]
     WROOT --> W01
-    W01 -- yes --> WEXIT
+    W01 -- yes --> WEND
     W01 -- no --> W02
     W02 --> W01
 ```
 
-W01 has id `_is_locators_module_ready`; W02 has id `next_frame`.
-Its exit targets are `.exit`, `next_frame`, and `_is_locators_module_ready`.
-The higher-level driver deadline still applies; this loop is not forced ready.
+The driver deadline applies throughout this loop.
+
+### 4.5 Enter and exit the Dunsfold Garage
+
+```mermaid
+flowchart TB
+    GROOT["trackloadercps.dunsfold_garage"]
+    GWRAP["GameControlWrapper / SystemSpeechEventWrapper / NetworkForceLocalCarToPrivateUniverseWrapper"]
+    G01["in_game_ui.enter_keep_ai"]
+    G02["global.enable_mixer_snapshot"]
+    G03["global.set_ui_car_from_player_car"]
+    G04["global.switch_render_mode_frontend"]
+    G05["place_dunsfold_garage_car"]
+    G06["show_dunsfold_garage_route"]
+    G07["garage.load_and_start_looping_cutscene"]
+    G08["ui_screens.show_empty_scene_and_continue"]
+    G09["global.show_game_world"]
+    G10["global.wait_for_streaming_around_local_human_car"]
+    G11["global.fade_in"]
+    G12["garage.root_internal"]
+    G13["ui_screens.show_micro_loading_screen_and_continue"]
+    G14["garage.stop_cutscene"]
+    G15["garage.unload_cutscene"]
+    G16["global.disable_mixer_snapshot"]
+    G17["global.switch_render_mode_race"]
+    G18["show_dunsfold_freeroam_route"]
+    G19["global.close_ui_car_door"]
+    G20["global.setup_ui_car_for_driving"]
+    G21["global.unset_ui_car_from_player_car"]
+    G22["global.restore_car_position"]
+    G23["global.reset_camera_to_player"]
+    G24["ui_screens.show_hud_and_continue"]
+    G25["global.resume_all_huds"]
+    G26["global.release_parking_brake_human"]
+    G27["global.enable_car_control"]
+    G28["global.unblock_pause_entry"]
+    G29["global.fade_in"]
+    GEND["Resume Dunsfold free roam"]
+    GROOT --> GWRAP --> G01 --> G02 --> G03 --> G04 --> G05
+    G05 --> G06 --> G07 --> G08 --> G09 --> G10 --> G11
+    G11 --> G12 --> G13 --> G14 --> G15 --> G16 --> G17
+    G17 --> G18 --> G19 --> G20 --> G21 --> G22 --> G23
+    G23 --> G24 --> G25 --> G26 --> G27 --> G28 --> G29
+    G29 --> GEND
+```
+
+- G01 passes `fade_out_state=ui_screens.show_micro_loading_screen_and_continue`, `show_empty_scene_and_continue=false`.
+- G02 passes `snapshot=FLOW_Garage`.
+- G11 passes `time=0.3`.
+- G12 passes `place_and_setup_ui_car_state=place_dunsfold_garage_car`.
+- G14 passes `cutscene_component_id=loop_cutscene`.
+- G15 passes `cutscene_component_id=loop_cutscene`.
+- G16 passes `snapshot=FLOW_Garage`.
+
+The activation stays on track 10000. G06 changes to route 5001, G09 makes Dunsfold visible behind the native menu, and G10 waits for entry streaming. G18 changes back to the free-roam route. G22 restores the entry pose, then G23 resets the camera immediately. The exit has no streaming wait.
+
+### 4.6 Place the Garage preview car
+
+```mermaid
+flowchart TB
+    PROOT["trackloadercps.place_dunsfold_garage_car"]
+    P01["global.place_ui_car_at_locator"]
+    P02["global.setup_ui_car_for_festival_garage"]
+    PEND["Return to Garage flow"]
+    PROOT --> P01 --> P02 --> PEND
+```
+
+- P01 passes `entity_id=track_route/topgear_studio_outpost`, `locator_component_id=car_place`.
+
+The placement callback is also used by the native Garage submenus. The `car_place` locator and its fallback point to the helipad at X 1040, Y ?1.85, Z 80.
+
+### 4.7 Garage route behavior nodes
+
+```mermaid
+flowchart LR
+    GI["show_dunsfold_garage_route"] --> GR["track_route/garage: ApplyRouteChange"] --> R5001["Interior route 5001"]
+    GO["show_dunsfold_freeroam_route"] --> FR["track_route/route: ApplyRouteChange"] --> R0["Free-roam route 0"]
+```
+
+The entrance is at X 357, Z 233. Its festival activation provider shows the floating Garage marker within 60 m and hands off to the Enter Garage prompt. Dunsfold-specific symbolizers use the native Garage artwork at half size on both maps.
 
 ## 5. Browser, native Back, and stock/custom routing
 
@@ -442,7 +542,8 @@ flowchart TB
     BACKTILE["Return to mainland"]
     GALLERY["A opens native HUD gallery"]
     SELECT["LB/RB or native list selection; Storm Island first"]
-    DETAIL["Poster/logo, author/version; GitHub check not implemented"]
+    LANG["Use current game language and ASCII-safe XAML character references"]
+    DETAIL["Poster/logo, author/version, travel status and GitHub update result"]
     A{"Press A on selected item"}
     CUSTOM["Queue custom native dispatch request"]
     STOCK["Choose stock Storm Island action"]
@@ -464,7 +565,7 @@ flowchart TB
     PAUSE --> DLC --> MAP
     MAP -- mainland 542 --> TRACKS --> GALLERY
     MAP -- other settled map --> BACKTILE --> DIRECT
-    GALLERY --> SELECT --> DETAIL --> A
+    GALLERY --> LANG --> SELECT --> DETAIL --> A
     A -- custom pack --> CUSTOM --> NBACK
     A -- 549 --> STOCK --> NBACK
     NBACK --> PENDING
@@ -566,12 +667,12 @@ flowchart LR
     T1["Native schema roundtrips"]
     T2["Resource/hash/namespace closure"]
     T3["DXBC checksums + program validation"]
-    T4["Offline loader/native host + platform API/XAML tests"]
+    T4["Platform API, browser language and glyph coverage"]
     T5["Fresh correct-process launch"]
     T6["Actual rendering and moving-car/camera checks"]
     T7["Repeated gallery/pause and A-only travel checks"]
-    T8["Verified Airport + job/owner/save-release checks"]
-    T9["Repeat cycle without disarming Enabled"]
+    T8["Garage entry, car preview, fast return and marker visibility"]
+    T9["Verify native save and Airport resume on track 542"]
     T10["Retain known-good catalog and document limitations"]
     T0 --> T1 --> T2 --> T3 --> T4 --> T5 --> T6 --> T7 --> T8 --> T9 --> T10
 ```
@@ -579,8 +680,6 @@ flowchart LR
 Each gate establishes only its own layer. None eliminates the need for offline
 save backups or turns this experimental port into a general career-safe release.
 
-Documentation checks: all 12 Mermaid graphs parsed and rendered with Mermaid 11.
-All 61 numbered native call nodes match the generator in order; the four states,
-including wrappers, parameters, and exits, also match the preserved visit-v9 XML
-after ignoring formatting whitespace. Relative document links and heading
-anchors were checked against this workspace.
+The 94 numbered calls and two route behaviors in section 4 come from the
+shipped 0.7.4 visit XML. The validation pipeline distinguishes package and
+documentation checks from observations made during manual Azimuth runs.
