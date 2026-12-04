@@ -21,7 +21,15 @@
 3. Start the game in mainland free roam. Open **DLC → Tracks** and select **Dunsfold Aerodrome**.
 4. To leave Dunsfold, choose **Return to mainland**. You'll arrive at the Airport.
 
-## What's new in 0.7.4
+## What's new in 0.7.5
+
+- Added the Power Lap race with one opponent: the Astra VXR, named Stig.
+- The race's cinematic, AI-route and post-race files are now installed automatically by TrackLoader.
+- Kept the configured time frozen after the race returns to Dunsfold free roam.
+- Added the "DUNSFOLD AERODROME" label to the pause-map background.
+- Retained the 0.7.4 garage, markers, browser localization, save behavior, runway and helipad fixes.
+
+## 0.7.4 release notes
 
 - Added the Dunsfold Garage and matching HUD and world map markers.
 - Fixed airport sign placement and destructibility, runway lights, and the helipad concrete material.
