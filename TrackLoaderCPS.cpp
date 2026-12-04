@@ -150,9 +150,9 @@ static const char* BrowserTileTitle(void*, const char*) {
     std::string error;
     if (!BrowserMap(map, error)) {
         Log("error: Tracks tile map observation: " + error);
-        return BrowserText("title", "Tracks");
+        return BrowserText("title", "TRACKS");
     }
-    return map.current == 542 ? BrowserText("title", "Tracks") : BrowserText("mainland", "Return to mainland");
+    return map.current == 542 ? BrowserText("title", "TRACKS") : BrowserText("mainland", "RETURN TO MAINLAND");
 }
 static int BrowserReturn(int current, std::string& error) {
     if (current == 549) return FH2_PAGE_MAINLAND;
@@ -270,7 +270,7 @@ static void RegisterBrowser() {
     FH2Page page = {};
     page.size = sizeof page;
     page.key = "Tracks";
-    page.title = BrowserText("title", "Tracks");
+    page.title = BrowserText("title", "TRACKS");
     page.description = BrowserText("description", "Storm Island and installed custom tracks.");
     page.tile = "IslandFeatured";
     page.tab_title = "DLC";

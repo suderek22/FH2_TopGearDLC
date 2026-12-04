@@ -15,7 +15,7 @@ int main(int argc, char** argv) {
     Order(items);
     assert(items[0].id == 549 && items[1].id == 10000 && items[2].id == 10001);
     const auto content = Content(items);
-    assert(content.find("Text=\"Tracks\"") != std::string::npos);
+    assert(content.find("Text=\"TRACKS\"") != std::string::npos);
     assert(content.find("Background=\"#FFFFFF33\"") != std::string::npos);
     assert(content.find("Storm Island") < content.find("A &amp; &lt;track&gt; &quot;name&quot;"));
     assert(content.find("Author: A &amp; B") != std::string::npos);

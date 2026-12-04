@@ -5,13 +5,13 @@
 namespace TrackBrowserLanguage {
 struct Message { const char* key; const char* english; };
 inline constexpr Message Messages[] = {
-    {"title", "Tracks"},
+    {"title", "TRACKS"},
     {"travel", "Travel"},
     {"choose", "Choose track"},
     {"prev", "Previous track"},
     {"next", "Next track"},
     {"airport", "Return to mainland Airport"},
-    {"mainland", "Return to mainland"},
+    {"mainland", "RETURN TO MAINLAND"},
     {"artwork", "Artwork not supplied"},
     {"id", "Track {0}"},
     {"author", "Author: {0}"},
@@ -34,13 +34,13 @@ inline constexpr Message Messages[] = {
 };
 struct Catalogue { const char* locale; std::string_view text; };
 inline constexpr Catalogue Catalogues[] = {
-    {"pl", u8R"(Trasy
+    {"pl", u8R"(TRASY
 Podróżuj
 Wybierz trasę
 Poprzednia trasa
 Następna trasa
 Wróć na lotnisko na kontynencie
-Wróć na kontynent
+WRÓĆ NA KONTYNENT
 Brak grafiki
 Trasa {0}
 Autor: {0}
@@ -60,13 +60,13 @@ Najnowsze wydanie: {0} (brak porównania wersji)
 Dostępna aktualizacja: {0}
 Zainstalowana wersja jest nowsza. Najnowsze wydanie: {0}
 Aktualna wersja: {0})"},
-    {"pt-BR", u8R"(Pistas
+    {"pt-BR", u8R"(PISTAS
 Viajar
 Escolher pista
 Pista anterior
 Próxima pista
 Voltar ao aeroporto do continente
-Voltar ao continente
+VOLTAR AO CONTINENTE
 Arte não fornecida
 Pista {0}
 Autor: {0}
@@ -86,13 +86,13 @@ Versão mais recente: {0} (comparação indisponível)
 Atualização disponível: {0}
 A versão instalada é mais recente. Último lançamento: {0}
 Versão atualizada: {0})"},
-    {"de", u8R"(Strecken
+    {"de", u8R"(STRECKEN
 Reisen
 Strecke wählen
 Vorherige Strecke
 Nächste Strecke
 Zum Flughafen auf dem Festland
-Zurück zum Festland
+ZURÜCK ZUM FESTLAND
 Kein Bild verfügbar
 Strecke {0}
 Autor: {0}
@@ -112,13 +112,13 @@ Neueste Version: {0} (Versionsvergleich nicht verfügbar)
 Update verfügbar: {0}
 Installierte Version ist neuer. Neueste Veröffentlichung: {0}
 Aktuell: {0})"},
-    {"fr", u8R"(Circuits
+    {"fr", u8R"(CIRCUITS
 Voyager
 Choisir un circuit
 Circuit précédent
 Circuit suivant
 Retour à l'aéroport du continent
-Retour au continent
+RETOUR AU CONTINENT
 Image indisponible
 Circuit {0}
 Auteur : {0}
@@ -138,13 +138,13 @@ Dernière version : {0} (comparaison indisponible)
 Mise à jour disponible : {0}
 La version installée est plus récente. Dernière publication : {0}
 À jour : {0})"},
-    {"es-ES", u8R"(Circuitos
+    {"es-ES", u8R"(CIRCUITOS
 Viajar
 Elegir circuito
 Circuito anterior
 Circuito siguiente
 Volver al aeropuerto del continente
-Volver al continente
+VOLVER AL CONTINENTE
 Imagen no disponible
 Circuito {0}
 Autor: {0}
@@ -164,13 +164,13 @@ Actualizaciones: no se pudo consultar GitHub
 Actualización disponible: {0}
 La versión instalada es más reciente. Última publicación: {0}
 Versión actualizada: {0})"},
-    {"it", u8R"(Circuiti
+    {"it", u8R"(CIRCUITI
 Viaggia
 Scegli circuito
 Circuito precedente
 Circuito successivo
 Torna all'aeroporto sulla terraferma
-Torna sulla terraferma
+TORNA SULLA TERRAFERMA
 Immagine non disponibile
 Circuito {0}
 Autore: {0}
@@ -268,13 +268,13 @@ Storm Island 和已安裝的自訂賽道。
 有更新: {0}
 已安裝更新的版本。最新公開版本: {0}
 已是最新版本: {0})"},
-    {"cs", u8R"(Tratě
+    {"cs", u8R"(TRATĚ
 Cestovat
 Vybrat trať
 Předchozí trať
 Další trať
 Zpět na letiště na pevnině
-Zpět na pevninu
+ZPĚT NA PEVNINU
 Obrázek není k dispozici
 Trať {0}
 Autor: {0}
@@ -294,13 +294,13 @@ Nejnovější verze: {0} (porovnání není k dispozici)
 Aktualizace k dispozici: {0}
 Nainstalovaná verze je novější. Poslední vydání: {0}
 Aktuální verze: {0})"},
-    {"hu", u8R"(Pályák
+    {"hu", u8R"(PÁLYÁK
 Utazás
 Pálya kiválasztása
 Előző pálya
 Következő pálya
 Vissza a szárazföldi reptérre
-Vissza a szárazföldre
+VISSZA A SZÁRAZFÖLDRE
 Nincs kép
 Pálya {0}
 Készítő: {0}
@@ -320,13 +320,13 @@ Legújabb verzió: {0} (az összehasonlítás nem elérhető)
 Frissítés elérhető: {0}
 A telepített verzió újabb. Legújabb kiadás: {0}
 Naprakész: {0})"},
-    {"ru", u8R"(Трассы
+    {"ru", u8R"(ТРАССЫ
 Перейти
 Выбрать трассу
 Предыдущая трасса
 Следующая трасса
 В аэропорт на материке
-На материк
+НА МАТЕРИК
 Нет изображения
 Трасса {0}
 Автор: {0}
@@ -346,13 +346,13 @@ Storm Island и установленные пользовательские тр
 Доступно обновление: {0}
 Установлена более новая версия. Последний выпуск: {0}
 Установлена последняя версия: {0})"},
-    {"nl", u8R"(Parcours
+    {"nl", u8R"(PARCOURS
 Reizen
 Kies een parcours
 Vorig parcours
 Volgend parcours
 Terug naar het vliegveld op het vasteland
-Terug naar het vasteland
+TERUG NAAR HET VASTELAND
 Geen afbeelding beschikbaar
 Parcours {0}
 Maker: {0}

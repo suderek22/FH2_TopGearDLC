@@ -100,7 +100,7 @@ inline std::string Content(const std::vector<Item>& items, Translate tr = Englis
     std::string result =
         "<Grid Width=\"1500\" Height=\"800\" HorizontalAlignment=\"Center\">"
         "<Border HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" Width=\"205\" Height=\"76\" Background=\"#FFFFFF33\">"
-        "<local:FZTextBlock Text=\"" + Escape(tr("title", "Tracks")) + "\" FontSize=\"42\" FontWeight=\"Bold\" Color=\"#FF171717\""
+        "<local:FZTextBlock Text=\"" + Escape(tr("title", "TRACKS")) + "\" FontSize=\"42\" FontWeight=\"Bold\" Color=\"#FF171717\""
         " HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" />"
         "</Border><Grid Height=\"710\" VerticalAlignment=\"Bottom\">";
     for (size_t i = 0; i < items.size(); ++i) {
