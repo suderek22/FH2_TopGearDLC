@@ -74,14 +74,15 @@ def verify_native_bin_zip(path, expected):
                 raise ValueError("Native bin archive member differs: " + row.filename)
 
 
-def media_catalog(media_name, inventory):
+def media_catalog(media_name, inventory, extra_paths=()):
     lines = ["TLCPS-MEDIA-1\t" + media_name]
     prefix = "tracks\\" + media_name + "\\"
+    allowed_extra_paths = set(extra_paths)
     seen = set()
     for row in inventory:
         name = row["media_path"]
         parts = PureWindowsPath(name).parts
-        if (not name.startswith(prefix) or not name.isascii() or
+        if (not (name.startswith(prefix) or name in allowed_extra_paths) or not name.isascii() or
                 any(not re.fullmatch(r"[A-Za-z0-9_.# -]+", part) or part in {".", ".."} or
                     part.endswith((".", " ")) for part in parts) or name.casefold() in seen or
                 not 0 < row["bytes"] <= 2147483647 or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])):
