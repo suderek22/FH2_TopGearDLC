@@ -254,10 +254,31 @@ inline bool Apply(uintptr_t base, const Preset& preset, std::string& error) {
     return ok;
 }
 
-inline bool HoldWeather(uintptr_t base, const Preset& preset, std::string& error) {
+inline bool HoldPreset(uintptr_t base, const Preset& preset, std::string& error) {
     World world;
-    return preset.enabled && preset.Valid() && Resolve(base, world, error) &&
-        WriteWeather(world, preset.atmosphere, preset.rain, preset.environment, error);
+    if (!preset.enabled || !preset.Valid() || !Resolve(base, world, error)) {
+        if (error.empty()) error = "invalid or disabled time/weather preset";
+        return false;
+    }
+    if (preset.freeze) {
+        unsigned char frozen = 0;
+        if (!TrackOwnership::Read(world.clock + 0x24, &frozen, sizeof frozen)) {
+            error = "could not read time freeze state";
+            return false;
+        }
+        if (!frozen) {
+            const float seconds = preset.hours * 3600.0f;
+            const unsigned char sample = 0, enabled = 1;
+            if (!Write(world.clock + 0x10, &seconds, sizeof seconds) ||
+                !Write(world.clock + 0xc, &seconds, sizeof seconds) ||
+                !Write(world.clock + 0x361, &sample, sizeof sample) ||
+                !Write(world.clock + 0x24, &enabled, sizeof enabled)) {
+                error = "could not restore frozen preset time";
+                return false;
+            }
+        }
+    }
+    return WriteWeather(world, preset.atmosphere, preset.rain, preset.environment, error);
 }
 
 inline bool ReleaseForReturn(uintptr_t base, std::string& error) {

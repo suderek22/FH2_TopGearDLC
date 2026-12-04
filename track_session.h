@@ -498,7 +498,7 @@ class Driver {
                     timeWeatherApplied = true;
                     detail = "native custom map ready; entry time/weather preset active";
                     api->log(mod, ("track " + std::to_string(track) + ": " + detail).c_str());
-                } else if (!TrackTimeWeather::HoldWeather(base, timeWeather, error)) {
+                } else if (!TrackTimeWeather::HoldPreset(base, timeWeather, error)) {
                     std::string restoreError;
                     if (!TrackTimeWeather::Restore(base, originalTimeWeather, restoreError))
                         error += "; original time/weather restoration failed: " + restoreError;

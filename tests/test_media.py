@@ -117,6 +117,18 @@ class MediaTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 media_catalog("TopGearCPS", rows)
 
+    def test_catalog_allows_only_explicit_global_overrides(self):
+        path = "Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml"
+        row = {"media_path": path, "bytes": 2, "sha256": "a" * 64}
+        expected = ("TLCPS-MEDIA-1\tTopGearCPS\n" + "a" * 64 +
+                    "\t2\t" + path + "\n").encode("ascii")
+        self.assertEqual(media_catalog("TopGearCPS", [row], extra_paths={path}), expected)
+        with self.assertRaises(ValueError):
+            media_catalog("TopGearCPS", [row])
+        other_row = dict(row, media_path=path.replace("\\5075\\", "\\5076\\"))
+        with self.assertRaises(ValueError):
+            media_catalog("TopGearCPS", [other_row], extra_paths={path})
+
     def test_override_layout_preserves_logical_game_paths_without_mounting(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
