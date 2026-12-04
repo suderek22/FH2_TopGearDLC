@@ -12,8 +12,8 @@ an exclusive runtime owner; the second variant refuses file/SQL/hook activation.
 Older TrackLoaderCPS DLLs predate that guard and must be disabled explicitly.
 
 Standalone installation:
-  E:\forza2port_win\azimuth\fh2-mods\TrackLoader.dll
-  E:\forza2port_win\azimuth\fh2-mods\CustomTracks\TopGear\track.ini
+  "<Azimuth folder>\fh2-mods\TrackLoader.dll"
+  "<Azimuth folder>\fh2-mods\CustomTracks\TopGear\track.ini"
 The confirmed media-v32/visit-v9 pack was copied intact into CustomTracks.
 The old blocked TrackPacks\TopGear remains untouched and is skipped because
 CustomTracks takes precedence. The previous real-game TrackLoaderCPS.dll was
@@ -406,7 +406,7 @@ Close the game before replacing either DLL. Preserve the replaced DLLs
 and the old TopGear pack outside the scanned TrackPacks directory.
 
 The current test DLLs and armed TopGear pack are installed in:
-  C:\Users\wotsu\AppData\Local\CarPackStudio\runtime\fh2-mods
+  "<Car Pack Studio runtime folder>\fh2-mods"
 Replaced files are preserved under the runtime's
 TrackLoaderCPS-backup-20261107-124248 directory. The cooperating CPS DLL
 also replaces the project's runtime template and the current
@@ -519,9 +519,9 @@ The earlier sections below document the superseded investigation stages.
 HISTORICAL DISABLED WRAPPER DIAGNOSTIC TEST SETUP
 
 The ACTIVE CPS wrapper mod directory is:
-  C:\Users\wotsu\AppData\Local\CarPackStudio\runtime\fh2-mods
+  "<Car Pack Studio runtime folder>\fh2-mods"
 
-The earlier E:\forza2port_win\azimuth\fh2-mods installation was NOT the
+The earlier standalone installation was NOT the
 active CPS wrapper target. The user manually moved the diagnostic setup
 to the CPS runtime and verified its four commands in game on 2026-11-07.
 The installed 0.1.1-dev DLL has been built and native-host-tested against
@@ -573,9 +573,10 @@ not FH2-ready content. Exit code 2 means staging succeeded but conversion is
 blocked; 1 means an error. No assets are fetched or redistributed.
 
 Example (PowerShell, use a new output directory):
+Replace the angle-bracketed placeholders with paths on your machine.
 python .\port_topgear.py `
-  --source "E:\FM5_1.0.0.20_x64\Forza_1.0.0.20_x64__8wekyb3d8bbwe\Mount\media\tracks\topgear" `
-  --reference "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\tracks\anthem" `
+  --source "<FM5 mount>\media\tracks\topgear" `
+  --reference "<FH2 mount>\media\tracks\anthem" `
   --output ".\work\TopGear" --track-id 10000
 
 The report records the unresolved geometry mapping, PVS conversion,
@@ -776,7 +777,7 @@ verified counted XYZ data and navigation.json, not an installable AI package.
 
 python .\navigation.py `
   --source-ai ".\work\TopGear\source\ribbon_00\AI.zip" `
-  --reference-ai "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\tracks\anthem\ribbon_00\AI.zip" `
+  --reference-ai "<FH2 mount>\media\tracks\anthem\ribbon_00\AI.zip" `
   --source-pvs ".\work\TopGear\source\ribbon_00\TopGear_00.pvs" `
   --output ".\work\TopGear\navigation-v1"
 
@@ -834,8 +835,8 @@ introduced later before the SQL runs. Platform API add_sql supplies the
 per-mod transaction; the prototype does NOT call it yet.
 
 python .\build_dlc.py `
-  --database "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\stripped\gamedbRC.slt" `
-  --source-database "E:\FM5_1.0.0.20_x64\Forza_1.0.0.20_x64__8wekyb3d8bbwe\Mount\media\db\gamedb.slt" `
+  --database "<FH2 mount>\media\stripped\gamedbRC.slt" `
+  --source-database "<FM5 mount>\media\db\gamedb.slt" `
   --output ".\work\TopGear\dlc-v1"
 
 The output includes registration.sql, a blocked track.ini with LocalDLC
@@ -1070,7 +1071,7 @@ TrackLoader.dll after diagnosis. No shader/brightness/physics edits are involved
 
 python .\build_environment.py `
   --source ".\work\TopGear\source" `
-  --native-settings "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\tracks\Anthem\TrackSettings.xml" `
+  --native-settings "<FH2 mount>\media\tracks\Anthem\TrackSettings.xml" `
   --physics ".\work\TopGear\physics-v3" --static-test `
   --output ".\work\TopGear\environment-v3"
 
@@ -1365,8 +1366,8 @@ All remain unmounted
 and first_test_ready=false. No stock archive or game folder was changed.
 
 python .\build_visit.py `
-  --stateflow "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\stateflow.zip" `
-  --entitymodel "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\EntityModel.zip" `
+  --stateflow "<FH2 mount>\media\stateflow.zip" `
+  --entitymodel "<FH2 mount>\media\EntityModel.zip" `
   --output ".\work\TopGear\visit-v4"
 
 track_pose.h provides scoped native RestoreCarPosition local overrides.
@@ -1675,7 +1676,7 @@ an engine test.
 
 python .\build_environment.py `
   --source ".\work\TopGear\source" `
-  --native-settings "E:\forza2port_win\game\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\media\tracks\Anthem\tracksettings.xml" `
+  --native-settings "<FH2 mount>\media\tracks\Anthem\tracksettings.xml" `
   --physics ".\work\TopGear\physics-v3" `
   --output ".\work\TopGear\environment-v2"
 
