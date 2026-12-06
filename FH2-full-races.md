@@ -251,6 +251,16 @@ the wristband, which couldn't be drawn on this world anyway.
 models. If you ever run a championship final on a new world, give it the same treatment. Any other cinematic with a
 `SpecificRouteID` other than 10000 or empty will hang the same way.
 
+This can also affect standalone campaign-type races: `post_race_flow.start_flow_offline`
+checks `career.is_championship_complete` against the save's current championship, not
+the custom event's `CampaignId`. A completed current championship can select the
+championship ending even for Power Lap. Both route-specific rewards variants are
+therefore generated and allowed by the loader. The championship variant removes its
+30 animated models and 60 model tracks but keeps its own UI, bookmarks and loops.
+Changing the event type to force the normal ending is deliberately outside this fix.
+The optional player probe records the runtime event type, native progress/required
+comparison and actual completion decision without modifying them.
+
 ### The code fallback we didn't need
 
 If a data fix isn't possible (say, for every route at once), the wait's per-frame check is slot 0x70 of
