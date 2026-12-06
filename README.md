@@ -18,8 +18,22 @@
 
 1. Close the game and download the full Top Gear package from [Releases](https://github.com/suderek22/FH2_TopGearDLC/releases).
 2. Extract it into the folder containing `azimuth.exe` and merge the included `fh2-mods` folder. If upgrading, replace the included platform DLLs together and keep only one TrackLoader variant enabled.
-3. Start the game in mainland free roam. Open **DLC → Tracks** and select **Dunsfold Aerodrome**.
-4. To leave Dunsfold, choose **Return to mainland**. You'll arrive at the Airport.
+3. Start the game in mainland free roam. Open **DLC → TRACKS** and select **Dunsfold Aerodrome**.
+4. To leave Dunsfold, choose **RETURN TO MAINLAND**. You'll arrive at the Airport.
+
+## What's new in 0.7.6
+
+- Fixed a Power Lap post-race freeze on saves with a completed current championship.
+- Widened Power Lap checkpoints and aligned checkpoint 10's right flare with checkpoint 11.
+- Added opt-in race diagnostics: set `[Debug] PROBES=1` in `fh2-mods\TrackLoader.ini` and restart. Diagnostics are off by default; review logs before sharing.
+
+The fix does not change the event type. Depending on the save, the game may
+still show the player's championship results after Power Lap.
+
+**Contributor:** [Trinculo54](https://github.com/Trinculo54) created the championship rewards scene patch.
+
+On some installations, a second game launch is needed after installation for
+track logos and travel to work.
 
 ## What's new in 0.7.5
 
@@ -37,11 +51,15 @@
 - Localized the Tracks browser to all in-game languages.
 - Added an opt-in debug setting to disable off-route resets during custom-track visits.
 
+## Optional: TheLapBoard
+
+The full package includes [TheLapBoard 0.1.1](https://github.com/suderek22/FH2-TheLapBoard) as an optional mod. To enable it, close the game and copy `Optional\TheLapBoard\TheLapBoard.dll` into `fh2-mods`. Power Lap uploads are on by default and submit lap data and your in-game nickname to the public leaderboard; see the included TheLapBoard README for details and how to disable uploads.
+
 ## Contributing to the 0.7.5 hotfix
 
 The `0.7.5-hotfix` branch contains the current Power Lap runtime, its deferred
 startup/custom-car compatibility baseline, the championship cinematic fix,
-and optional `0.7.5-probe4` diagnostics. The cinematic fix prevents the zone
+and opt-in race diagnostics. The cinematic fix prevents the zone
 10065 wait; it does **not** force a normal ending on saves whose current
 championship is complete.
 
@@ -50,13 +68,12 @@ Use the same sibling SDK layout as the normal build: `FH2-Mod-Platform`,
 headers. With MSVC Build Tools installed, run:
 
 ```powershell
-.\build-probe.bat
+.\build.bat
 python -m unittest discover -s events -p test_rewards_scene.py -v
-python events\build_championship_patch.py --release "<full-0.7.5-package.zip>" --cinematics-archive "<Mount>\media\Cinematics.zip"
 ```
 
-The probe DLL is `bin\TrackLoader-probe.dll`; the assembler creates the complete
-patch ZIP, catalog/manifest updates, installation instructions, and checksum.
+The standalone DLL is `bin\TrackLoader.dll`. The historical probe4 patch
+assembler requires a matching 0.7.5-probe4 DLL, not the 0.7.6 build.
 The release ZIP and game archive are local inputs, not committed game assets.
 For full race-asset generation, `events\build_power_lap_race_assets.py` also
 requires `--cinematics-archive`; it retains the existing extracted track-source
@@ -67,9 +84,12 @@ for its read-only validation inputs; do not upload those local files.
 Native regression fixtures are in `tests\test_power_lap.cpp`,
 `tests\test_race_probe.cpp`, and `tests\test_deferred_startup.cpp`. Compile with
 C++17 and the same SDK headers. The startup fixture also links
-`track_info_overlay.cpp` and takes `armed` or `disarmed`; use
+`track_info_overlay.cpp` and takes `armed`, `disarmed`, or `probes`; use
 `TRACKLOADER_PLAYER_PROBE` and `TRACKLOADER_STANDALONE` for its probe build.
-Normal `build.bat` builds remain version 0.7.5 without the player diagnostics.
+`build.bat` includes the diagnostic code but leaves it inactive unless
+`[Debug] PROBES=1` is set and the game is restarted. Set
+`TRACKLOADER_PLATFORM_SDK` to the custom platform SDK include directory if it is
+not at the documented sibling location.
 
 Before sharing logs, review PC paths and other personal details. Do not commit
 player logs, saves, built DLLs, release archives, or stock game assets.
@@ -78,4 +98,4 @@ player logs, saves, built DLLs, release archives, or stock game assets.
 
 Made by **suderek**. If you run into a problem, include your TrackLoader and Azimuth versions and the relevant `fh2-mods/platform.log` when opening a GitHub issue.
 
-[Technical notes](TECHNICAL_INFO.MD) · [Development history](README.txt)
+[Changelog](CHANGELOG.md) · [Technical notes](TECHNICAL_INFO.MD) · [Development history](README.txt)

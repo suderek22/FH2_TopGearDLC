@@ -14,12 +14,12 @@ HERE = Path(__file__).parent
 SIGNUP = (194, 224)
 
 
-def draw_map(track, background_output=None):
+def draw_map(track, background_output=None, route_path=None, output=None):
     chunks = list(track.glob("ChunkMap*.dat"))
     if not chunks:
         raise FileNotFoundError(f"No track collision chunks found in {track}")
     route = {}
-    for entry in ET.parse(HERE / "power-lap/Route5075.nt").findall("Locator"):
+    for entry in ET.parse(route_path or HERE / "power-lap/Route5075.nt").findall("Locator"):
         name = entry.find("Name").get("value")
         matrix = entry.find("SceneTransform")
         route[name] = tuple(float(matrix.get(f"value._4{i}")) for i in (1, 3))
@@ -89,12 +89,14 @@ def draw_map(track, background_output=None):
               font=ImageFont.truetype(regular, 25), fill="#f3f5ef")
     draw.text((72, 819), "Top-down projection of packaged track geometry  /  X increases right, Z increases up",
               font=ImageFont.truetype(regular, 20), fill="#9ab4b1")
-    image.save(HERE / "power-lap/checkpoint-map.png")
+    image.save(output or HERE / "power-lap/checkpoint-map.png")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("track", type=Path)
     parser.add_argument("--website-background", type=Path)
+    parser.add_argument("--route", type=Path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    draw_map(args.track, args.website_background)
+    draw_map(args.track, args.website_background, args.route, args.output)

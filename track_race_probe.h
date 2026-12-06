@@ -10,6 +10,7 @@ namespace TrackRaceProbe {
 inline const FH2ModApi* api = nullptr;
 inline FH2Mod* mod = nullptr;
 inline uintptr_t base = 0;
+inline bool enabled = false;
 inline std::atomic<bool> active{false};
 inline thread_local bool preparing = false;
 inline std::mutex mutex;
@@ -64,6 +65,7 @@ inline std::string String(uintptr_t object) {
     return output;
 }
 inline void BeginSetup() {
+    if (!enabled) return;
     std::lock_guard<std::mutex> lock(mutex);
     active.store(true);
     ++attempt;
@@ -79,11 +81,12 @@ inline void BeginSetup() {
 class Preparation {
     bool previous;
 public:
-    explicit Preparation(bool target) : previous(preparing) { preparing = target; }
+    explicit Preparation(bool target) : previous(preparing) { preparing = enabled && target; }
     ~Preparation() { preparing = previous; }
 };
 inline void Name(unsigned short table, unsigned short expected, unsigned key,
                  bool replaced, const wchar_t* result) {
+    if (!enabled) return;
     if (key != 0xfffe && (!active.load() || table != expected || expected == 0xffff)) return;
     wchar_t first = 0;
     const bool readable = result &&
@@ -288,6 +291,7 @@ inline void Tick(bool gameplayReady) {
         " last_flow=" + lastFlow + " last_wait={" + lastWait + "} " + TrackLive::DescribeLoad(base));
 }
 inline void Install(const FH2ModApi* platform, FH2Mod* owner, uintptr_t image) {
+    if (!enabled) return;
     api = platform; mod = owner; base = image;
     struct Site {
         uintptr_t rva;

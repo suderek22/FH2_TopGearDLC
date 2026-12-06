@@ -1,7 +1,8 @@
-#include "..\FH2-Mod-Platform-TrackLoader-2.9.0\include\fh2mod.h"
-#include "..\FH2-Mod-Platform-TrackLoader-2.9.0\include\fh2mod_l10n.h"
+#include "fh2mod.h"
+#include "fh2mod_l10n.h"
 #include <windows.h>
 #include <cstdio>
+#include <cstddef>
 #include <cstdlib>
 #include <cerrno>
 #include <climits>
@@ -1001,7 +1002,10 @@ static DWORD WINAPI PrepareTracks(void*) {
 }
 
 FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
-    if (!api || api->api_version < 10 || api->size < sizeof(FH2ModApi)) return 0;
+    constexpr size_t requiredApiSize = offsetof(FH2ModApi, show_page_hint) +
+        sizeof(((FH2ModApi*)nullptr)->show_page_hint);
+    static_assert(requiredApiSize == 0x250, "Unexpected platform API 10 ABI");
+    if (!api || api->api_version < 10 || api->size < requiredApiSize) return 0;
     g_api = api;
     FH2ModInfo info = {};
     info.size = sizeof info;
@@ -1027,6 +1031,10 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     Log("runtime=" + Utf8(api->azimuth_dir) +
         "; custom track and visit files publish through Mount\\mediaoverride; track archives mount natively at runtime");
     const std::wstring mods = std::wstring(api->azimuth_dir) + L"\\fh2-mods";
+#ifdef TRACKLOADER_PLAYER_PROBE
+    TrackRaceProbe::enabled = GetPrivateProfileIntW(
+        L"Debug", L"PROBES", 0, (mods + L"\\TrackLoader.ini").c_str()) == 1;
+#endif
     g_testBypassSaveProtection = GetPrivateProfileIntW(
         L"Debug", L"BypassNativeSaveProtection", 1, (mods + L"\\TrackLoader.ini").c_str()) == 1;
     g_disableTrackBorders = GetPrivateProfileIntW(

@@ -1,4 +1,4 @@
-#include "../FH2-Mod-Platform-TrackLoader-2.9.0/include/fh2mod.h"
+#include "fh2mod.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <cstring>

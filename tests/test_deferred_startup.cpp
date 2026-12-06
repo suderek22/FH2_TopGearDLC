@@ -69,7 +69,8 @@ static std::string Call(const char* command, const char* args = "") {
 int wmain(int argc, wchar_t** argv) {
     assert(argc == 2 || argc == 3);
     const bool installed = argc == 3;
-    const bool armed = installed || !wcscmp(argv[1], L"armed");
+    const bool probes = !wcscmp(argv[1], L"probes");
+    const bool armed = installed || probes || !wcscmp(argv[1], L"armed");
     wchar_t temp[MAX_PATH], filename[MAX_PATH];
     assert(GetTempPathW(MAX_PATH, temp));
     assert(GetTempFileNameW(temp, L"tls", 0, filename));
@@ -77,6 +78,10 @@ int wmain(int argc, wchar_t** argv) {
     const std::filesystem::path root(filename);
     const auto pack = root / L"fh2-mods" / L"TrackPacks" / L"Test";
     assert(std::filesystem::create_directories(pack));
+    if (probes) {
+        std::ofstream file(root / L"fh2-mods" / L"TrackLoader.ini");
+        file << "[Debug]\nPROBES=1\n";
+    }
     const auto sqlPath = pack / L"registration.sql";
     { std::ofstream file(sqlPath); file << "SELECT 1;\n"; }
     std::string digest, error;
@@ -126,9 +131,16 @@ int wmain(int argc, wchar_t** argv) {
     api.wait_for_code = WaitCode;
     api.get_interface = Interface;
     api.publish_interface = PublishInterface;
+    api.size = 0x24f;
+    assert(fh2mod_init(&api) == 0);
+    assert(translations.empty());
+    api.size = 0x250;
     initThread = GetCurrentThreadId();
     const auto start = GetTickCount64();
     assert(fh2mod_init(&api) == 0);
+#ifdef TRACKLOADER_PLAYER_PROBE
+    if (!installed) assert(TrackRaceProbe::enabled == probes);
+#endif
     assert(GetTickCount64() - start < 1000);
     struct Labels { const char* locale; const char* title; const char* mainland; };
     const Labels labels[] = {
@@ -178,14 +190,14 @@ int wmain(int argc, wchar_t** argv) {
     assert(Call("list").find("preparing tracks") != std::string::npos);
     assert(!g_catalogReady.load() && files == earlyFiles);
     SetEvent(releasePreparation);
-    assert(WaitForSingleObject(finished, 10000) == WAIT_OBJECT_0);
+    assert(WaitForSingleObject(finished, installed ? 60000 : 10000) == WAIT_OBJECT_0);
     assert(g_catalogReady.load() && !g_runtimeReady.load());
     assert(Call("travel", "10000").find("error:") == 0);
     if (installed) {
         assert(g_tracks.size() == 1 && g_tracks[0].experimental);
         assert(g_tracks[0].media && g_tracks[0].visit && files >= 60);
         assert(!g_protectionThread);
-        printf("Installed 0.7.5 pack: %u verified media publications; no live game or Mount writes.\n", files.load());
+        printf("Installed pack: %u verified media publications; no live game or Mount writes.\n", files.load());
     } else if (armed) {
         assert(files == 0);
         assert(g_tracks.empty());
@@ -201,6 +213,7 @@ int wmain(int argc, wchar_t** argv) {
     assert(std::filesystem::remove(sqlPath));
     assert(std::filesystem::remove(pack));
     assert(std::filesystem::remove(pack.parent_path()));
+    if (probes) assert(std::filesystem::remove(root / L"fh2-mods" / L"TrackLoader.ini"));
     assert(std::filesystem::remove(root / L"fh2-mods"));
     assert(std::filesystem::remove(root));
     puts("Deferred startup: fast init, early SQL/snapshot/protection, nonblocking UI, fail-closed travel passed.");

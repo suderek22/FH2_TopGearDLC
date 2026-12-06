@@ -36,6 +36,11 @@ int main() {
     api.hook_function = Function;
     auto mod = reinterpret_cast<FH2Mod*>(1);
     TrackRaceProbe::Install(&api, mod, base);
+    TrackRaceProbe::BeginSetup();
+    TrackRaceProbe::Name(7, 7, 0xfffe, true, L"Stig");
+    assert(callbacks.empty() && messages.empty() && !TrackRaceProbe::active.load());
+    TrackRaceProbe::enabled = true;
+    TrackRaceProbe::Install(&api, mod, base);
     assert(callbacks.empty() && Has("signature mismatch"));
     const std::pair<uintptr_t, std::vector<unsigned char>> sites[] = {
         {0x46f202, {0x41,0xff,0x52,0x08,0x48,0x8b,0x18}},
