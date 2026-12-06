@@ -1,4 +1,5 @@
 """Stage the solo race assets in a copy of the runway-paint map."""
+import argparse
 from pathlib import Path
 import json
 import re
@@ -15,6 +16,8 @@ FILES = HERE / "power-lap"
 SOURCE = PROJECT / "test-0.7.5-rc1-runway-paint/fh2-mods/CustomTracks/TopGear"
 TARGET = FILES / "staged-0.7.5/TopGear"
 GLOBAL_MEDIA_OVERRIDES = (
+    ("Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Championship_01.xml",
+     FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Championship_01.xml"),
     ("Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Complete_01.xml",
      FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Complete_01.xml"),
     ("Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml",
@@ -26,7 +29,7 @@ GLOBAL_MEDIA_OVERRIDES = (
 )
 
 
-def build():
+def build(stock_database, installed_profiles):
     if TARGET.exists():
         raise FileExistsError(TARGET)
     media = SOURCE / "media"
@@ -44,7 +47,7 @@ def build():
     base_sql = "\n".join(line for line in legacy_sql.splitlines()
                          if not line.lstrip().startswith(legacy_race_lines))
     sql = (base_sql + "\n" + (FILES / "registration.sql").read_text(encoding="utf-8")).encode()
-    with sqlite3.connect("file:F:/fh2azitest/fh2-mods/platform-db-base.previous.slt?mode=ro", uri=True) as stock:
+    with sqlite3.connect(stock_database.resolve().as_uri() + "?mode=ro", uri=True) as stock:
         with sqlite3.connect(":memory:") as test:
             stock.backup(test)
             test.executescript(sql.decode("utf-8-sig"))
@@ -211,7 +214,6 @@ def build():
     atomic_write(ini_path, ini.encode())
     profiles = TARGET.parent / "TrackLoaderMapProfiles"
     profiles.mkdir()
-    installed_profiles = Path("F:/fh2azitest/fh2-mods/TrackLoaderMapProfiles")
     for profile in ("MapProfileHud.xml", "MapProfilePauseMenu.xml", "MapProfileTest.xml"):
         path = installed_profiles / profile
         source = path.read_text(encoding="utf-8-sig")
@@ -235,4 +237,8 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stock-database", type=Path, required=True)
+    parser.add_argument("--map-profiles", type=Path, required=True)
+    args = parser.parse_args()
+    build(args.stock_database, args.map_profiles)

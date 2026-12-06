@@ -57,12 +57,15 @@ static std::vector<Track> g_tracks;
 static std::atomic<TrackSession::Driver*> g_session{nullptr};
 static int g_experimentalId = 0;
 static std::atomic<bool> g_registrationVerified{false};
+static std::atomic<bool> g_catalogReady{false};
+static std::atomic<bool> g_runtimeReady{false};
 static std::mutex g_startupMutex;
 static std::string g_startup = "diagnostic packs only";
 static HANDLE g_protectionThread = nullptr;
 static uintptr_t g_protectedBase = 0;
 static std::string g_protectionError;
 static std::vector<TrackBrowser::Item> g_browser;
+static std::mutex g_browserMutex;
 static std::mutex g_updateMutex;
 static bool g_updateCheckFinished = false;
 static std::string g_latestRelease;
@@ -101,10 +104,16 @@ static void BrowserArtwork(TrackBrowser::Item& item, const std::wstring& manifes
         Log("error: track " + std::to_string(item.id) + " artwork unavailable: " + error);
 }
 static void BrowserOpen(void*, const char*) {
+    std::lock_guard<std::mutex> browserLock(g_browserMutex);
     auto session = g_session.load();
-    if (!g_api->set_page_slot(g_mod, "Tracks", 1, session && session->InCustomTrack() ? 1 : 0))
+    if (!g_api->set_page_slot(g_mod, "Tracks", 1, g_runtimeReady.load() && session && session->InCustomTrack() ? 1 : 0))
         Log("error: could not refresh browser Airport action");
     auto items = g_browser;
+    if (!g_catalogReady.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(g_startupMutex);
+        for (auto& item : items)
+            if (!item.id) item.reason = g_startup;
+    }
     {
         std::lock_guard<std::mutex> lock(g_updateMutex);
         for (auto& item : items) {
@@ -138,7 +147,14 @@ static DWORD WINAPI CheckTrackUpdates(void*) {
     return 0;
 }
 static bool BrowserMap(TrackLive::MapState& map, std::string& error) {
-    if (!TrackLive::CaptureMap(g_protectedBase, map, error)) return false;
+    if (!g_catalogReady.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lock(g_startupMutex);
+        error = "custom track runtime is unavailable (" + g_startup + ")";
+        return false;
+    }
+    const auto base = g_runtimeReady.load(std::memory_order_acquire) ? g_protectedBase :
+        reinterpret_cast<uintptr_t>(g_api->wait_for_code ? g_api->wait_for_code(0) : nullptr);
+    if (!TrackLive::CaptureMap(base, map, error)) return false;
     if (!map.Settled()) {
         error = "wait for settled free roam before map travel";
         return false;
@@ -157,7 +173,8 @@ static const char* BrowserTileTitle(void*, const char*) {
 static int BrowserReturn(int current, std::string& error) {
     if (current == 549) return FH2_PAGE_MAINLAND;
     auto session = g_session.load();
-    if (session && session->InCustomTrack() && session->Queue(true, error)) return FH2_PAGE_RESUME;
+    if (g_runtimeReady.load(std::memory_order_acquire) && session && session->InCustomTrack() &&
+        session->Queue(true, error)) return FH2_PAGE_RESUME;
     if (error.empty()) error = "return refused: no owned custom-track visit";
     return FH2_PAGE_HANDLED;
 }
@@ -175,7 +192,12 @@ static int BrowserTile(void*, const char*, int) {
 static int BrowserButton(void*, const char*, int button) {
     if (button == FH2_BUTTON_LB || button == FH2_BUTTON_RB) {
         int selected = g_api->get_page_slot(g_mod, "Tracks", 0);
-        const int count = static_cast<int>(g_browser.size());
+        int count = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_browserMutex);
+            count = static_cast<int>(g_browser.size());
+        }
+        if (!count) return FH2_PAGE_IGNORED;
         selected = (selected + (button == FH2_BUTTON_LB ? count - 1 : 1)) % count;
         if (!g_api->set_page_slot(g_mod, "Tracks", 0, selected) ||
             !g_api->set_page_slot(g_mod, "Tracks", 2, 0))
@@ -201,8 +223,8 @@ static int BrowserButton(void*, const char*, int button) {
         return FH2_PAGE_HANDLED;
     }
     if (button == FH2_BUTTON_Y) {
-        queued = session && session->Queue(true, error);
-        if (!session) {
+        queued = g_runtimeReady.load(std::memory_order_acquire) && session && session->Queue(true, error);
+        if (!g_runtimeReady.load(std::memory_order_acquire) || !session) {
             std::lock_guard<std::mutex> lock(g_startupMutex);
             error = "native track runtime is unavailable (" + g_startup + ")";
         }
@@ -221,10 +243,11 @@ static int BrowserButton(void*, const char*, int button) {
             } else {
                 for (const auto& track : g_tracks)
                     if (track.id == item.id && track.experimental) {
-                        queued = session && session->QueueEntry(track.id, track.arrival, track.lifecycle,
+                        queued = g_runtimeReady.load(std::memory_order_acquire) && session &&
+                            session->QueueEntry(track.id, track.arrival, track.lifecycle,
                                                                track.restoreSavingOnReturn, track.timeWeather,
                                                                track.pauseMap, error, track.saveDuringVisit);
-                        if (!session) {
+                        if (!g_runtimeReady.load(std::memory_order_acquire) || !session) {
                             std::lock_guard<std::mutex> lock(g_startupMutex);
                             error = "native track runtime is unavailable (" + g_startup + ")";
                         }
@@ -239,12 +262,13 @@ static int BrowserButton(void*, const char*, int button) {
         Log("error: could not show browser travel result");
     return queued ? FH2_PAGE_RESUME : FH2_PAGE_HANDLED;
 }
-static void RegisterBrowser() {
+static void RegisterBrowser(bool preparing) {
     if (!g_api->add_page || !g_api->set_page_xaml || !g_api->get_page_slot ||
         !g_api->set_page_slot || !g_api->set_page_tile_text) {
         Log("error: Tracks browser requires platform page services");
         return;
     }
+    std::vector<TrackBrowser::Item> items;
     TrackBrowser::Item island;
     island.id = 549;
     island.name = "Storm Island";
@@ -253,8 +277,13 @@ static void RegisterBrowser() {
     island.playable = true;
     island.poster = "/ForzaUI;component/Textures/Data_Bound/The_Island/Destinations/9.png";
     island.logo = "/ForzaUI;component/Textures/Data_Bound/The_Island/loading_watermark.png";
-    g_browser.push_back(std::move(island));
-    for (const auto& track : g_tracks) {
+    items.push_back(std::move(island));
+    if (preparing) {
+        TrackBrowser::Item item;
+        item.name = BrowserText("preparing", "Preparing tracks");
+        item.reason = item.name;
+        items.push_back(std::move(item));
+    } else for (const auto& track : g_tracks) {
         TrackBrowser::Item item;
         item.id = track.id;
         item.name = track.name;
@@ -264,9 +293,11 @@ static void RegisterBrowser() {
         item.version = ManifestText(track.manifest, L"Track", L"Version");
         item.repository = ManifestText(track.manifest, L"Track", L"GitHubRepo");
         BrowserArtwork(item, track.manifest);
-        g_browser.push_back(std::move(item));
+        items.push_back(std::move(item));
     }
-    TrackBrowser::Order(g_browser);
+    TrackBrowser::Order(items);
+    std::lock_guard<std::mutex> browserLock(g_browserMutex);
+    g_browser = items;
     FH2Page page = {};
     page.size = sizeof page;
     page.key = "Tracks";
@@ -278,13 +309,15 @@ static void RegisterBrowser() {
     page.on_button = BrowserButton;
     page.tile_title = BrowserTileTitle;
     page.on_tile = BrowserTile;
-    if (!g_api->add_page(g_mod, &page) ||
+    if ((preparing && !g_api->add_page(g_mod, &page)) ||
         !g_api->set_page_xaml(g_mod, "Tracks", TrackBrowser::Resources().c_str(),
-                              TrackBrowser::Content(g_browser, BrowserText).c_str(), TrackBrowser::Help(BrowserText).c_str())) {
+                              TrackBrowser::Content(items, BrowserText).c_str(), TrackBrowser::Help(BrowserText).c_str())) {
         Log("error: could not register Tracks browser; native page unavailable");
         return;
     }
-    if (!g_api->set_page_tile_text(g_mod, "Tracks", std::to_string(g_browser.size()).c_str()))
+    if (!g_api->set_page_slot(g_mod, "Tracks", 0, 0))
+        Log("error: could not reset browser selection");
+    if (!g_api->set_page_tile_text(g_mod, "Tracks", std::to_string(items.size()).c_str()))
         Log("error: Tracks browser tile text unavailable; use the local IslandFeatured platform build");
     Log("Tracks browser registered; native UI/texture validation pending");
 }
@@ -471,11 +504,6 @@ static DWORD WINAPI StartSession(void*) {
     CloseHandle(g_protectionThread);
     g_protectionThread = nullptr;
     if (!g_protectionError.empty()) { StartupFailure(g_protectionError); return 0; }
-    if (!g_api->wait_for_mods(120000)) {
-        StartupFailure("timed out waiting for mods");
-        return 0;
-    }
-    g_api->apply_database(g_mod);
     const Track* first = nullptr;
     for (const auto& track : g_tracks) {
         if (!track.experimental) continue;
@@ -565,13 +593,19 @@ static DWORD WINAPI StartSession(void*) {
     if (!driver || !driver->Initialize(g_api, g_mod, g_protectedBase, cooperation, first->id, first->arrival, error,
                                       first->restoreSavingOnReturn, first->lifecycle, first->saveDuringVisit, detectedTrackIds)) {
         if (!driver) error = "early native protection driver unavailable";
-        Log("error: " + error);
+        StartupFailure(error);
         return 0;
     }
     driver->EnableDeferredHooks();
     if (!g_testBypassSaveProtection && !first->saveDuringVisit) g_api->set_notice(g_mod, first->restoreSavingOnReturn ?
         "Custom tracks: SAVING DISABLED\nSaving resumes after verified mainland return" :
         "Custom tracks: SAVING DISABLED\nDisable track activation and restart to restore saving");
+    {
+        std::lock_guard<std::mutex> lock(g_startupMutex);
+        g_startup = "custom track runtime ready";
+    }
+    g_runtimeReady.store(true, std::memory_order_release);
+    Log("custom track runtime ready; travel enabled");
     return 0;
 }
 static std::string PhysicalMedia(const Track& track) {
@@ -600,6 +634,17 @@ static bool MediaName(const wchar_t* text) {
     return true;
 }
 static void Commands(void*, const char* command, const char* args, char* reply, size_t size) {
+    if (!g_catalogReady.load(std::memory_order_acquire) ||
+        ((!strcmp(command, "travel") || !strcmp(command, "return")) && !g_runtimeReady.load(std::memory_order_acquire))) {
+        std::string result;
+        {
+            std::lock_guard<std::mutex> lock(g_startupMutex);
+            result = "error: " + g_startup;
+        }
+        Log(result);
+        strncpy_s(reply, size, result.c_str(), _TRUNCATE);
+        return;
+    }
     std::string result;
     if (!strcmp(command, "list")) {
         result = std::string(ModName) + " catalog (in-game map validation still required):";
@@ -918,6 +963,43 @@ static void DiscoverTracks(const std::wstring& root) {
     }
 }
 
+static DWORD WINAPI PrepareTracks(void*) {
+    if (!g_api->wait_for_mods || !g_api->wait_for_mods(120000)) {
+        StartupFailure("timed out or unavailable platform mod-readiness signal");
+        return 0;
+    }
+    Log("platform mods ready; starting deferred track media preparation");
+    const std::wstring mods = std::wstring(g_api->azimuth_dir) + L"\\fh2-mods";
+    DiscoverTracks(mods + L"\\CustomTracks");
+    DiscoverTracks(mods + L"\\TrackPacks");
+    RegisterBrowser(false);
+    g_catalogReady.store(true, std::memory_order_release);
+    Log("deferred track catalog preparation complete");
+    for (const auto& item : g_browser) {
+        if (item.repository != "suderek22/FH2_TopGearDLC") continue;
+        HANDLE updateThread = CreateThread(nullptr, 0, CheckTrackUpdates, nullptr, 0, nullptr);
+        if (updateThread) CloseHandle(updateThread);
+        else {
+            std::lock_guard<std::mutex> lock(g_updateMutex);
+            g_updateCheckFinished = true;
+            Log("error: could not start GitHub release check: " + std::to_string(GetLastError()));
+        }
+        break;
+    }
+    if (g_experimentalId) {
+        StartSession(nullptr);
+    } else if (g_protectionThread) {
+        StartupFailure("armed pack preflight failed; early protection may be active; restart restores saving");
+    } else {
+        std::lock_guard<std::mutex> lock(g_startupMutex);
+        g_startup = "diagnostic/disarmed packs only; custom travel disabled";
+        if (g_api->set_notice) g_api->set_notice(g_mod, nullptr);
+        Log(g_startup);
+    }
+    Log("track preparation worker finished");
+    return 0;
+}
+
 FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     if (!api || api->api_version < 10 || api->size < sizeof(FH2ModApi)) return 0;
     g_api = api;
@@ -961,34 +1043,20 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
                 if (g_protectionThread) manifest.release();
                 else StartupFailure("cannot start early protection worker: " + std::to_string(GetLastError()));
             }
-            api->apply_database(g_mod);
-            Log("early track database pass finished; starting media validation");
+            for (const auto& row : g_earlyRegistrations) {
+                if (!GetPrivateProfileIntW(L"Experimental", L"SaveDuringVisit", 0, row.manifest.c_str())) continue;
+                if (!api->request_save_snapshot ||
+                    !api->request_save_snapshot(g_mod, "TrackLoader keeps native saving on during custom track visits", 3))
+                    Log("warning: no save snapshot will be taken this session (see platform log)");
+                break;
+            }
+            Log("early track SQL queued; platform final write will include car packs and all mods");
         }
     }
-    DiscoverTracks(mods + L"\\CustomTracks");
-    DiscoverTracks(mods + L"\\TrackPacks");
-    for (const auto& track : g_tracks) {
-        if (!track.experimental || !track.saveDuringVisit) continue;
-        if (!api->request_save_snapshot ||
-            !api->request_save_snapshot(g_mod, "TrackLoader keeps native saving on during custom track visits", 3))
-            Log("warning: no save snapshot will be taken this session (see platform log)");
-        break;
-    }
-    RegisterBrowser();
+    RegisterBrowser(true);
 #ifdef TRACKLOADER_STANDALONE
     RegisterTrackInfoOverlay(api, g_mod);
 #endif
-    for (const auto& item : g_browser) {
-        if (item.repository != "suderek22/FH2_TopGearDLC") continue;
-        HANDLE updateThread = CreateThread(nullptr, 0, CheckTrackUpdates, nullptr, 0, nullptr);
-        if (updateThread) CloseHandle(updateThread);
-        else {
-            std::lock_guard<std::mutex> lock(g_updateMutex);
-            g_updateCheckFinished = true;
-            Log("error: could not start GitHub release check: " + std::to_string(GetLastError()));
-        }
-        break;
-    }
     if (!api->add_command(g_mod, "list", "staged custom tracks and compatibility blockers", Commands, nullptr))
         Log("error: could not register list command");
     if (!api->add_command(g_mod, "status", "native test state and registration; in-game validation pending", Commands, nullptr))
@@ -999,21 +1067,13 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
         Log("error: could not register pack command");
     if (!api->add_command(g_mod, "return", "return: verified mainland Airport arrival", Commands, nullptr))
         Log("error: could not register return command");
-    if (g_experimentalId) {
-        {
-            std::lock_guard<std::mutex> lock(g_startupMutex);
-            if (g_startup == "diagnostic packs only") g_startup = "experimental native startup pending";
-        }
-        HANDLE worker = CreateThread(nullptr, 0, StartSession, nullptr, 0, nullptr);
-        if (worker) CloseHandle(worker);
-        else StartupFailure("could not create native runtime thread: " + std::to_string(GetLastError()));
-    } else {
-        if (g_protectionThread) {
-            Log("error: armed pack preflight failed; early protection may be active; restart restores saving");
-        } else {
-            if (api->set_notice) api->set_notice(g_mod, nullptr);
-            Log("diagnostic/disarmed packs only; no database, files, saves or native code changed");
-        }
+    {
+        std::lock_guard<std::mutex> lock(g_startupMutex);
+        if (g_startup == "diagnostic packs only") g_startup = "preparing tracks; custom travel disabled";
     }
+    HANDLE worker = CreateThread(nullptr, 0, PrepareTracks, nullptr, 0, nullptr);
+    if (worker) CloseHandle(worker);
+    else StartupFailure("could not create track preparation worker: " + std::to_string(GetLastError()));
+    Log("initialization complete; track media preparation deferred until platform mods are ready");
     return 0;
 }

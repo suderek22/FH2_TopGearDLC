@@ -93,7 +93,20 @@ inline bool PlainPath(const std::wstring& path, std::string& error) {
 }
 
 inline bool MediaPath(const std::string& name, const std::string& media) {
-    if (name.compare(0, media.size() + 8, "tracks\\" + media + "\\") != 0 || name.size() > 240)
+    const std::string trackPrefix = "tracks\\" + media + "\\";
+    bool permitted = name.compare(0, trackPrefix.size(), trackPrefix) == 0;
+    if (!permitted && media == "TopGearCPS") {
+        static const char* globalOverrides[] = {
+            "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Championship_01.xml",
+            "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Complete_01.xml",
+            "Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml",
+            "EntityModel\\entities_trackloadercps_postrace.xml",
+            "OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt"
+        };
+        for (const char* path : globalOverrides)
+            permitted = permitted || name == path;
+    }
+    if (!permitted || name.size() > 240)
         return false;
     size_t start = 0;
     while (start < name.size()) {

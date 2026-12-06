@@ -334,6 +334,9 @@ class Driver {
     }
     void Tick(void* pause, bool canEnter) {
         std::lock_guard<std::mutex> lock(mutex);
+#ifdef TRACKLOADER_PLAYER_PROBE
+        TrackRaceProbe::Tick(GameplayReady(pause));
+#endif
         if (TrackGarageTrace::sampleOffRouteResets) UpdateHandOfGod();
         if (state == State::Unavailable || state == State::Failed) return;
         TrackGarageTrace::Sample(owners);
@@ -706,10 +709,16 @@ public:
             if (deferredHooks || !api || !bridge.SessionProtectionActive()) return;
             deferredHooks = true;
         }
+        TrackPauseMap::Hooks::Install(api, mod, base);
+        bridge.InstallPowerLapOptions();
+        bridge.InstallPowerLapTitle();
+        bridge.InstallPowerLapName();
+#ifdef TRACKLOADER_PLAYER_PROBE
+        TrackRaceProbe::Install(api, mod, base);
+#endif
         if (!TrackDiag::InstallPresentationUnloadGuard(api, mod, base))
             api->log(mod, "warning: unloaded presentation table guard registration failed");
         TrackDiag::Install(api, mod, base);
-        TrackPauseMap::Hooks::Install(api, mod, base);
         if (!api->enable_hooks(mod, nullptr))
             api->log(mod, "error: some diagnostic or pause map hooks could not be enabled; travel and saving are unaffected");
     }

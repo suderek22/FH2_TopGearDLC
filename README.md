@@ -37,6 +37,43 @@
 - Localized the Tracks browser to all in-game languages.
 - Added an opt-in debug setting to disable off-route resets during custom-track visits.
 
+## Contributing to the 0.7.5 hotfix
+
+The `0.7.5-hotfix` branch contains the current Power Lap runtime, its deferred
+startup/custom-car compatibility baseline, the championship cinematic fix,
+and optional `0.7.5-probe4` diagnostics. The cinematic fix prevents the zone
+10065 wait; it does **not** force a normal ending on saves whose current
+championship is complete.
+
+Use the same sibling SDK layout as the normal build: `FH2-Mod-Platform`,
+`FH2-Mod-Platform-TrackLoader-2.9.0`, and `CarPackStudio` supply the referenced
+headers. With MSVC Build Tools installed, run:
+
+```powershell
+.\build-probe.bat
+python -m unittest discover -s events -p test_rewards_scene.py -v
+python events\build_championship_patch.py --release "<full-0.7.5-package.zip>" --cinematics-archive "<Mount>\media\Cinematics.zip"
+```
+
+The probe DLL is `bin\TrackLoader-probe.dll`; the assembler creates the complete
+patch ZIP, catalog/manifest updates, installation instructions, and checksum.
+The release ZIP and game archive are local inputs, not committed game assets.
+For full race-asset generation, `events\build_power_lap_race_assets.py` also
+requires `--cinematics-archive`; it retains the existing extracted track-source
+requirements. Input paths are supplied explicitly, not tied to a developer's machine.
+The full staging script also takes `--stock-database` and `--map-profiles`
+for its read-only validation inputs; do not upload those local files.
+
+Native regression fixtures are in `tests\test_power_lap.cpp`,
+`tests\test_race_probe.cpp`, and `tests\test_deferred_startup.cpp`. Compile with
+C++17 and the same SDK headers. The startup fixture also links
+`track_info_overlay.cpp` and takes `armed` or `disarmed`; use
+`TRACKLOADER_PLAYER_PROBE` and `TRACKLOADER_STANDALONE` for its probe build.
+Normal `build.bat` builds remain version 0.7.5 without the player diagnostics.
+
+Before sharing logs, review PC paths and other personal details. Do not commit
+player logs, saves, built DLLs, release archives, or stock game assets.
+
 ## Project notes
 
 Made by **suderek**. If you run into a problem, include your TrackLoader and Azimuth versions and the relevant `fh2-mods/platform.log` when opening a GitHub issue.

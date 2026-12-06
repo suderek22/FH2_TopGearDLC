@@ -8,6 +8,9 @@
 #include "track_lifecycle.h"
 #include <windows.h>
 #include <vector>
+#ifdef TRACKLOADER_PLAYER_PROBE
+#include "track_race_probe.h"
+#endif
 
 namespace TrackBinding {
 constexpr uintptr_t MachineLaunch = 0x5641b0;
@@ -86,6 +89,8 @@ class Runtime {
     bool installed = false;
     bool enabled = false;
     bool attempted = false;
+    std::atomic<bool> powerLapTitle{false};
+    std::atomic<bool> powerLapNameMissingTable{false};
     bool (*prepareGroup)(void*, void*, std::string&) = nullptr;
     void* preparationUser = nullptr;
 
@@ -313,6 +318,248 @@ public:
         if (visit.failed) { error = visit.error; return false; }
         return true;
     }
+    bool OnDunsfold() const {
+        TrackLive::MapState map;
+        std::string error;
+        return TrackLive::CaptureMap(base, map, error) && map.Settled() && map.current == 10000;
+    }
+
+    void (*originalPowerLapOptions)(void*, void*, void*) = nullptr;
+    void (*originalPowerLapTitle)(void*, void*) = nullptr;
+    const wchar_t* (*originalPowerLapName)(void*, unsigned short, unsigned) = nullptr;
+    static const wchar_t* PowerLapNameHook(void* manager, unsigned short table, unsigned key) {
+        auto runtime = Instance();
+#ifdef TRACKLOADER_PLAYER_PROBE
+        unsigned short expected = 0xffff;
+        if (manager && (key == 0xfffe || TrackRaceProbe::active.load())) {
+            using TableIndex = unsigned short (*)(void*, unsigned);
+            expected = reinterpret_cast<TableIndex>(runtime->base + 0x123d830)(manager, 0x801dfffe);
+        }
+#endif
+        if (manager && key == 0xfffe) {
+            using TableIndex = unsigned short (*)(void*, unsigned);
+#ifdef TRACKLOADER_PLAYER_PROBE
+            const auto index = expected;
+#else
+            const auto index = reinterpret_cast<TableIndex>(runtime->base + 0x123d830)(manager, 0x801dfffe);
+#endif
+            if (index != 0xffff && table == index) {
+#ifdef TRACKLOADER_PLAYER_PROBE
+                TrackRaceProbe::Name(table, index, key, true, L"Stig");
+#endif
+                return L"Stig";
+            }
+            if (index == 0xffff && !runtime->powerLapNameMissingTable.exchange(true))
+                runtime->api->log(runtime->mod, "error: Power Lap: AI name string table unavailable");
+        }
+        const auto result = runtime->originalPowerLapName(manager, table, key);
+#ifdef TRACKLOADER_PLAYER_PROBE
+        TrackRaceProbe::Name(table, expected, key, false, result);
+#endif
+        return result;
+    }
+    void InstallPowerLapName() {
+        // The text lookup may already be hooked by other platform mods; the
+        // platform validates its original bytes and chains function hooks.
+        const unsigned char tableIndex[] = {0x4c,0x8b,0x49,0x60,0xc1,0xea,0x10,0x49,0x8b,0x41,0x08};
+        unsigned char actual[sizeof tableIndex] = {};
+        if (!Read(base + 0x123d830, actual, sizeof actual) ||
+            memcmp(actual, tableIndex, sizeof actual)) {
+            api->log(mod, "error: Power Lap: AI name table lookup signature did not match");
+            return;
+        }
+        void* original = nullptr;
+        if (api->hook_function(mod, "Power Lap Stig localized name",
+                reinterpret_cast<void*>(base + 0x123d780),
+                reinterpret_cast<void*>(&PowerLapNameHook), &original) && original)
+            originalPowerLapName = reinterpret_cast<const wchar_t*(*)(void*, unsigned short, unsigned)>(original);
+        else
+            api->log(mod, "error: Power Lap: AI name lookup hook registration failed");
+    }
+    static void PowerLapTitleHook(void* model, void* title) {
+        auto runtime = Instance();
+        const bool armed = runtime->powerLapTitle.load();
+        const bool onDunsfold = armed && runtime->OnDunsfold();
+        if (armed && !onDunsfold)
+            runtime->api->log(runtime->mod, "Power Lap: intro title setter reached while Dunsfold was not settled");
+        if (!armed || !onDunsfold) {
+            runtime->originalPowerLapTitle(model, title);
+            return;
+        }
+        void* localized = nullptr;
+        reinterpret_cast<void*(*)(void**, unsigned)>(runtime->base + 0xb4e040)(&localized, 10075);
+        if (!localized) {
+            runtime->api->log(runtime->mod, "error: Power Lap: registered intro title unavailable");
+            runtime->originalPowerLapTitle(model, title);
+            return;
+        }
+        // The native conversion consumes the localized reference and returns a UI reference.
+        void* replacement = nullptr;
+        reinterpret_cast<void*(*)(void**, void**)>(runtime->base + 0xb27dd0)(&replacement, &localized);
+        if (!replacement) {
+            runtime->api->log(runtime->mod, "error: Power Lap: intro title conversion failed");
+            runtime->originalPowerLapTitle(model, title);
+            return;
+        }
+        runtime->originalPowerLapTitle(model, replacement);
+        if (!InterlockedDecrement(reinterpret_cast<volatile LONG*>(
+                static_cast<unsigned char*>(replacement) + 0x10)))
+            reinterpret_cast<void(*)(void*)>(runtime->base + 0x257730)(replacement);
+        runtime->api->log(runtime->mod, "Power Lap: intro title uses registered track 10075 name");
+    }
+    void InstallPowerLapTitle() {
+        struct Check { uintptr_t rva; std::vector<unsigned char> bytes; };
+        const Check checks[] = {
+            {0xe6e7a0, {0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20}},
+            {0xb4e040, {0x48,0x89,0x4c,0x24,0x08,0x57,0x48,0x81,0xec,0x30}},
+            {0xb27dd0, {0x48,0x89,0x54,0x24,0x10,0x53,0x56,0x57,0x48,0x83}},
+            {0x257730, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0xe8}},
+        };
+        for (const auto& check : checks) {
+            unsigned char actual[16] = {};
+            if (!Read(base + check.rva, actual, check.bytes.size()) ||
+                memcmp(actual, check.bytes.data(), check.bytes.size())) {
+                api->log(mod, ("error: Power Lap: title signature did not match at RVA " +
+                              std::to_string(check.rva)).c_str());
+                return;
+            }
+        }
+        void* original = nullptr;
+        if (api->hook_function(mod, "Power Lap scoped intro title",
+                reinterpret_cast<void*>(base + 0xe6e7a0),
+                reinterpret_cast<void*>(&PowerLapTitleHook), &original) && original)
+            originalPowerLapTitle = reinterpret_cast<void(*)(void*, void*)>(original);
+        else
+            api->log(mod, "error: Power Lap: intro title hook registration failed");
+    }
+    bool PowerLapOptions(void* options) const {
+        int track = 0, route = 0;
+        const auto address = reinterpret_cast<uintptr_t>(options);
+        return options && Read(address + 0x128, &track, sizeof track) &&
+            Read(address + 0x148, &route, sizeof route) &&
+            track == 10075 && route == 5075 && OnDunsfold();
+    }
+    bool ApplyPowerLapCounts(void* options) {
+        using SetCount = void(*)(void*, unsigned char);
+        const auto address = reinterpret_cast<uintptr_t>(options);
+        unsigned char buckets = 0, cached = 0;
+        SetCount setMaximum[8] = {};
+        if (!Read(address + 0x268, &buckets, sizeof buckets) || !buckets || buckets > 8 ||
+            !Read(address + 0x4770, &cached, sizeof cached)) {
+            api->log(mod, "error: Power Lap: unsupported native grid layout; count override not applied");
+            return false;
+        }
+        for (unsigned i = 0; i < buckets; ++i) {
+            uintptr_t table = 0, setter = 0;
+            if (!TrackOwnership::Pointer(address + 0x360 + i * 0x700, table) ||
+                !TrackOwnership::Pointer(table + 0x58, setter)) {
+                api->log(mod, "error: Power Lap: bucket limit setter unavailable; count override not applied");
+                return false;
+            }
+            setMaximum[i] = reinterpret_cast<SetCount>(setter);
+        }
+        // Career presets carry independent total-grid and per-bucket limits.
+        reinterpret_cast<SetCount>(base + 0x17d9e20)(options, 2);
+        reinterpret_cast<SetCount>(base + 0x17d9e00)(options, 1);
+        reinterpret_cast<SetCount>(base + 0x17d9e10)(options, cached > 1 ? 1 : cached);
+        reinterpret_cast<SetCount>(base + 0x17d9e30)(options, 1);
+        for (unsigned i = 0; i < buckets; ++i)
+            setMaximum[i](reinterpret_cast<void*>(address + 0x360 + i * 0x700), 2);
+        return true;
+    }
+    void LogPowerLapCounts(void* options, const char* phase) const {
+        unsigned char total = 0, opponents = 0, cached = 0, buckets = 0;
+        const auto address = reinterpret_cast<uintptr_t>(options);
+        if (!Read(address + 0x228, &total, sizeof total) ||
+            !Read(address + 0x248, &opponents, sizeof opponents) ||
+            !Read(address + 0x4770, &cached, sizeof cached) ||
+            !Read(address + 0x268, &buckets, sizeof buckets)) {
+            api->log(mod, "error: Power Lap: grid count readback failed");
+            return;
+        }
+        const std::string message = std::string(total == 2 && opponents == 1 && cached <= 1 &&
+            buckets == 1 ? "Power Lap: " : "error: Power Lap: ") + phase +
+            " track=10075 route=5075 total=" + std::to_string(total) +
+            " Drivatars=" + std::to_string(opponents) + " cached=" + std::to_string(cached) +
+            " buckets=" + std::to_string(buckets);
+        api->log(mod, message.c_str());
+    }
+    static void PowerLapOptionsHook(void* component, void* event, void* options) {
+        auto runtime = Instance();
+        int raceId = 0;
+        const bool powerLap = component &&
+            Read(reinterpret_cast<uintptr_t>(component) + 0xb0, &raceId, sizeof raceId) &&
+            raceId == 90750 && runtime->PowerLapOptions(options);
+        runtime->powerLapTitle.store(powerLap);
+#ifdef TRACKLOADER_PLAYER_PROBE
+        if (powerLap) TrackRaceProbe::BeginSetup();
+        TrackRaceProbe::Preparation preparation(powerLap);
+#endif
+        if (runtime->OnDunsfold()) {
+            int track = 0, route = 0;
+            const auto address = reinterpret_cast<uintptr_t>(options);
+            if (options && Read(address + 0x128, &track, sizeof track) &&
+                Read(address + 0x148, &route, sizeof route)) {
+                const std::string message = "Power Lap: career AI builder entered race=" +
+                    std::to_string(raceId) + " track=" + std::to_string(track) +
+                    " route=" + std::to_string(route) + (powerLap ? " matched" : " not matched");
+                runtime->api->log(runtime->mod, message.c_str());
+            } else {
+                runtime->api->log(runtime->mod, "error: Power Lap: career AI options identity unreadable");
+            }
+        }
+        if (powerLap && runtime->ApplyPowerLapCounts(options))
+            runtime->LogPowerLapCounts(options, "before AI preparation");
+        runtime->originalPowerLapOptions(component, event, options);
+        if (powerLap) {
+            runtime->LogPowerLapCounts(options, "after AI preparation");
+            uintptr_t begin = 0, end = 0;
+            const auto owner = reinterpret_cast<uintptr_t>(component);
+            if (Read(owner + 0x1e0, &begin, sizeof begin) &&
+                Read(owner + 0x1e8, &end, sizeof end) && end >= begin && (end - begin) % 16 == 0) {
+                const auto count = (end - begin) / 16;
+                const std::string message = std::string(count == 1 ? "Power Lap: " : "error: Power Lap: ") +
+                    "career AI participants created=" + std::to_string(count);
+                runtime->api->log(runtime->mod, message.c_str());
+#ifdef TRACKLOADER_PLAYER_PROBE
+                TrackRaceProbe::Participants(begin, end);
+#endif
+            } else {
+                runtime->api->log(runtime->mod, "error: Power Lap: career AI participant readback failed");
+            }
+        }
+    }
+    void InstallPowerLapOptions() {
+        const unsigned char prepare[] = {0x48,0x8b,0xc4,0x48,0x89,0x50,0x10,0x55,0x56,0x57};
+        const unsigned char total[] = {0x48,0x81,0xc1,0x10,0x02,0x00,0x00};
+        const unsigned char opponents[] = {0x48,0x81,0xc1,0x30,0x02,0x00,0x00};
+        const unsigned char cached[] = {0x48,0x81,0xc1,0x58,0x47,0x00,0x00};
+        const unsigned char buckets[] = {0x48,0x81,0xc1,0x50,0x02,0x00,0x00};
+        struct Check { uintptr_t rva; const unsigned char* bytes; size_t size; };
+        const Check checks[] = {
+            {0x46e3f0, prepare, sizeof prepare}, {0x17d9e20, total, sizeof total},
+            {0x17d9e00, opponents, sizeof opponents}, {0x17d9e10, cached, sizeof cached},
+            {0x17d9e30, buckets, sizeof buckets},
+        };
+        for (const auto& check : checks) {
+            unsigned char actual[16] = {};
+            if (!Read(base + check.rva, actual, check.size) ||
+                memcmp(check.bytes, actual, check.size)) {
+                api->log(mod, ("error: Power Lap: grid signature did not match at RVA " +
+                              std::to_string(check.rva)).c_str());
+                return;
+            }
+        }
+        void* original = nullptr;
+        if (api->hook_function(mod, "Power Lap career AI participant builder",
+                               reinterpret_cast<void*>(base + 0x46e3f0),
+                               reinterpret_cast<void*>(&PowerLapOptionsHook), &original) && original) {
+            originalPowerLapOptions = reinterpret_cast<void(*)(void*, void*, void*)>(original);
+        } else {
+            api->log(mod, "error: Power Lap: career AI hook registration failed");
+        }
+    }
+
     void* Parse(void* parser, void* output, const char* filename) {
         Visit* visit = dispatching;
         bool startup = false;
@@ -325,7 +572,20 @@ public:
             expectedFile = visit->lifecycle.Entity("mainland") + ".xml";
         }
         bool matching = visit && filename && expectedFile == filename;
+        if (!visit && filename && !strcmp(filename, "entities_route_offline_freeroam.xml") &&
+            OnDunsfold()) {
+            powerLapTitle.store(false);
+            api->log(mod, "Power Lap: restoring the Dunsfold free-roam group");
+            void* result = originalParse(parser, output, "entities_trackloadercps_postrace.xml");
+#ifdef TRACKLOADER_PLAYER_PROBE
+            TrackRaceProbe::Parse("entities_trackloadercps_postrace.xml", output);
+#endif
+            return result;
+        }
         void* result = originalParse(parser, output, filename);
+#ifdef TRACKLOADER_PLAYER_PROBE
+        TrackRaceProbe::Parse(filename, output);
+#endif
         if (!matching) return result;
         if (visit->failed) return result;
         if (gameThread != std::this_thread::get_id()) {
@@ -369,6 +629,9 @@ public:
         }
         Execution scope(visit && !visit->failed ? visit : nullptr, component);
         bool result = originalLaunch(component, flow);
+#ifdef TRACKLOADER_PLAYER_PROBE
+        TrackRaceProbe::Flow(flow, result);
+#endif
 #ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
         static std::atomic<unsigned> flowSamples{0};
         TrackLive::MapState map;

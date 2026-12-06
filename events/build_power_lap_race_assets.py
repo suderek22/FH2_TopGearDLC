@@ -1,4 +1,5 @@
-"""Build route-specific Power Lap race-line and rewards assets."""
+﻿"""Build route-specific Power Lap race-line and rewards assets."""
+import argparse
 import math
 from pathlib import Path
 import re
@@ -80,32 +81,43 @@ def build_intro_scene(archive_path):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def build_rewards_scene(archive_path):
+def build_rewards_scene(archive_path, filename="PostRace_Rewards_Complete_01.xml"):
+    expected_models = {
+        "PostRace_Rewards_Complete_01.xml": 26,
+        "PostRace_Rewards_Championship_01.xml": 30,
+    }[filename]
     with zipfile.ZipFile(archive_path) as archive:
         name = next(name for name in archive.namelist()
-                    if name.replace(chr(92), "/").lower() == "global/postrace_rewards_complete_01.xml")
+                    if name.replace(chr(92), "/").lower() == "global/" + filename.lower())
         source = archive.read(name).decode("utf-8-sig")
     models = re.findall(r"^\s*<AnimatedModel\b[^\r\n]*/>", source, re.M)
     names = {ET.fromstring(model.strip()).get("name") for model in models}
-    assert len(models) == len(names) == 26 and source.count('SpecificRouteID="10065"') == 1
+    assert len(models) == len(names) == expected_models and source.count('SpecificRouteID="10065"') == 1
     scene = source.replace('SpecificRouteID="10065"', 'SpecificRouteID=""')
     for model in models:
         scene = scene.replace(model, "")
     track = re.compile(r'<Track\b[^>]*\bpath="SceneRoot\.([^".]+)\.[^"]*"[^>]*(?:/>|>.*?</Track>)', re.S)
     scene, removed = track.subn(lambda m: "" if m[1] in names else m[0], scene)
-    assert removed == 52 + sum(1 for m in track.finditer(scene))
+    assert removed == 2 * expected_models + sum(1 for m in track.finditer(scene))
     assert not any(f"SceneRoot.{name}." in scene for name in names)
     ET.fromstring(scene)
     return scene.encode("utf-8-sig")
 
 
 if __name__ == "__main__":
-    package = Path(__file__).parent / "power-lap/staged-rc5/mediaoverride"
-    archive = Path(r"F:/fh2port-azimuth1.0/Anthem_1.0.0.64_x64__8wekyb3d8bbwe/Mount/media/Cinematics.zip")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cinematics-archive", type=Path, required=True)
+    parser.add_argument("--output", type=Path,
+                        default=Path(__file__).parent / "power-lap/staged-rc5/mediaoverride")
+    args = parser.parse_args()
+    package = args.output
+    archive = args.cinematics_archive
     for relative, content in (
         ("OpenWorld/TopGearCPS/AITracks/Route5075.owt", build_race_line()),
         ("Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Complete_01.xml",
          build_rewards_scene(archive)),
+        ("Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Championship_01.xml",
+         build_rewards_scene(archive, "PostRace_Rewards_Championship_01.xml")),
         ("Cinematics/Global/RouteSpecific/5075/PreRace_Intro_Complete.xml",
          build_intro_scene(archive)),
     ):
