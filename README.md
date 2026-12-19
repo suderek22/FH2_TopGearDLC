@@ -35,6 +35,22 @@ still show the player's championship results after Power Lap.
 On some installations, a second game launch is needed after installation for
 track logos and travel to work.
 
+## 0.7.7 development: fallback travel menu
+
+The development build also provides **MODS → YOUR MODS → TrackLoader →
+Track travel**. Select a custom track and close the menus to start travel;
+from a custom track, select the Airport row to return. This row-based menu
+does not need the custom platform's dedicated browser. It requires the
+track runtime to be ready and settled free roam, just like the browser.
+Live-game validation of this development feature is still pending.
+
+The custom browser platform is based on upstream FH2 Mod Platform `v2.10.0`.
+To reproduce its source, check out that tag and apply
+`native_track_browser_210.patch` with `git apply`. Build the platform with its
+normal CMake toolchain, then replace both platform DLLs together. The featured
+browser API is a custom extension, not part of the standard API 14. The
+fallback travel menu also works with the standard platform.
+
 ## What's new in 0.7.5
 
 - Added the Power Lap race with one opponent: the Astra VXR, named Stig.

@@ -322,6 +322,98 @@ static void RegisterBrowser(bool preparing) {
         Log("error: Tracks browser tile text unavailable; use the local IslandFeatured platform build");
     Log("Tracks browser registered; native UI/texture validation pending");
 }
+static void TravelMenuOpen(void*, const char*) {
+    std::vector<std::string> keys;
+    std::vector<TrackBrowser::Item> items;
+    {
+        std::lock_guard<std::mutex> lock(g_browserMutex);
+        items = g_browser;
+    }
+    keys.reserve(items.size());
+    std::vector<FH2PageRow> rows;
+    auto session = g_session.load();
+    if (g_runtimeReady.load(std::memory_order_acquire) && session && session->InCustomTrack()) {
+        FH2PageRow row = {};
+        row.size = sizeof row;
+        row.key = "airport";
+        row.label = BrowserText("airport", "Return to mainland Airport");
+        rows.push_back(row);
+    }
+    for (const auto& item : items) {
+        if (item.id == 549 || !item.id) continue;
+        keys.push_back("track_" + std::to_string(item.id));
+        FH2PageRow row = {};
+        row.size = sizeof row;
+        row.key = keys.back().c_str();
+        row.label = item.name.c_str();
+        row.description = item.playable ? BrowserText("travel", "Travel") : item.reason.c_str();
+        row.style = item.playable ? FH2_ROW_NORMAL : FH2_ROW_DIM;
+        rows.push_back(row);
+    }
+    if (rows.empty()) {
+        FH2PageRow row = {};
+        row.size = sizeof row;
+        row.label = g_catalogReady.load(std::memory_order_acquire) ?
+            "No custom tracks available" : BrowserText("preparing", "Preparing tracks");
+        row.style = FH2_ROW_DIM;
+        rows.push_back(row);
+    }
+    if (!g_api->set_page_rows(g_mod, "Travel", rows.data(), static_cast<uint32_t>(rows.size())))
+        Log("error: could not refresh the track travel menu");
+}
+static void TravelMenuSelect(void*, const char*, const char* key) {
+    std::string error;
+    TrackLive::MapState map;
+    bool queued = false;
+    auto session = g_session.load();
+    if (!key || !BrowserMap(map, error)) {
+        if (!key) error = "invalid track travel selection";
+    } else if (map.current != 542) {
+        if (map.current != 549 && session && session->InCustomTrack() && !strcmp(key, "airport"))
+            queued = session->Queue(true, error);
+        else error = "return to mainland before selecting a track";
+    } else if (!g_runtimeReady.load(std::memory_order_acquire) || !session) {
+        error = "native track runtime is unavailable";
+    } else {
+        for (const auto& track : g_tracks) {
+            if ("track_" + std::to_string(track.id) != key) continue;
+            if (!track.experimental) error = track.reason;
+            else queued = session->QueueEntry(track.id, track.arrival, track.lifecycle,
+                                               track.restoreSavingOnReturn, track.timeWeather,
+                                               track.pauseMap, error, track.saveDuringVisit);
+            break;
+        }
+        if (!queued && error.empty()) error = "invalid or unavailable track selection";
+    }
+    Log(queued ? "track travel queued; close menus to resume free roam" : "error: track travel refused: " + error);
+    if (!g_api->show_page_hint(g_mod, "Travel", queued ? 0 : 1,
+                               queued ? FH2_HINT_ATTENTION : FH2_HINT_FAULT))
+        Log("error: could not show track travel result");
+}
+static void RegisterTravelMenu() {
+    if (!g_api->add_page || !g_api->set_page_rows || !g_api->set_page_hints || !g_api->show_page_hint) {
+        Log("error: track travel menu requires platform page services");
+        return;
+    }
+    FH2Page page = {};
+    page.size = sizeof page;
+    page.key = "Travel";
+    page.title = BrowserText("title", "TRACKS");
+    page.label = "Track travel";
+    page.description = "Choose a custom track or return to the mainland Airport.";
+    page.on_open = TravelMenuOpen;
+    page.on_select = TravelMenuSelect;
+    if (!g_api->add_page(g_mod, &page)) {
+        Log("error: could not register track travel menu");
+        return;
+    }
+    const char* hints[] = {
+        "Travel queued. Close the menus to resume driving.",
+        BrowserText("refused", "Travel unavailable. Return to Airport first or wait for free roam.")
+    };
+    if (!g_api->set_page_hints(g_mod, "Travel", hints, 2))
+        Log("error: track travel menu hints unavailable");
+}
 static void StartupFailure(const std::string& error) {
     std::lock_guard<std::mutex> lock(g_startupMutex);
     g_startup = "experimental native startup failed: " + error;
@@ -1062,6 +1154,7 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
         }
     }
     RegisterBrowser(true);
+    RegisterTravelMenu();
 #ifdef TRACKLOADER_STANDALONE
     RegisterTrackInfoOverlay(api, g_mod);
 #endif
