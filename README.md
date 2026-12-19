@@ -14,12 +14,28 @@
 
 ## Install and drive
 
-**Requires Azimuth 1.0.4 on Windows.** The full download includes TrackLoader and the custom FH2 Mod Platform 2.9.1 build. Play offline.
+**Requires Azimuth 1.0.4 on Windows.** The 0.7.7 patch updates an existing full Top Gear installation with TrackLoader and the custom FH2 Mod Platform 2.10.0 build. Play offline.
 
 1. Close the game and download the full Top Gear package from [Releases](https://github.com/suderek22/FH2_TopGearDLC/releases).
-2. Extract it into the folder containing `azimuth.exe` and merge the included `fh2-mods` folder. If upgrading, replace the included platform DLLs together and keep only one TrackLoader variant enabled.
+2. Extract the full package, then the 0.7.7 patch, into the folder containing `azimuth.exe` and merge the included `fh2-mods` folder. Replace the included files and keep only one TrackLoader variant enabled.
 3. Start the game in mainland free roam. Open **DLC → TRACKS** and select **Dunsfold Aerodrome**.
 4. To leave Dunsfold, choose **RETURN TO MAINLAND**. You'll arrive at the Airport.
+
+## What's new in 0.7.7
+
+TrackLoader now provides **MODS → YOUR MODS → TrackLoader →
+Track travel**. Select a custom track and close the menus to start travel;
+from a custom track, select the Airport row to return. This row-based menu
+does not need the custom platform's dedicated browser. It requires the
+track runtime to be ready and settled free roam, just like the browser.
+
+The custom browser platform is based on upstream FH2 Mod Platform `v2.10.0`.
+To reproduce its source, check out that tag and apply
+`native_track_browser_210.patch` with `git apply`. Build the platform with its
+normal CMake toolchain. Azimuth 1.0.4 loads `DWrite.dll`; if distributing
+`d3dcompiler_47.dll` as well, use the matching build. The featured browser
+API is a custom extension, not part of the standard API 14. The fallback
+travel menu also works with the standard platform.
 
 ## What's new in 0.7.6
 

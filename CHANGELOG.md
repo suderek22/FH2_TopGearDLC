@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.7
+
+- Updated the custom Tracks browser platform to FH2 Mod Platform 2.10.0.
+- Added a track travel menu under MODS > YOUR MODS > TrackLoader, including an Airport return. It also works with the standard platform.
+
 ## 0.7.6
 
 - Fixed a Power Lap post-race freeze when a save's current championship is complete, by providing a route-specific championship rewards scene without the unavailable mainland zone. The game may still display that championship's results.

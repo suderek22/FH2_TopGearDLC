@@ -7,7 +7,10 @@
 static HANDLE modsReady, preparationStarted, releasePreparation, finished, codeRequested;
 static DWORD initThread;
 static unsigned sqlCalls, snapshots;
-static FH2Page page;
+static FH2Page page, travelPage;
+static std::vector<std::string> travelRows;
+static int travelHint = -1;
+static bool officialPlatform;
 static const void* runtimeOwner;
 static std::atomic<unsigned> files{0};
 static std::map<std::string, std::string> translations;
@@ -35,18 +38,38 @@ static void* WaitCode(uint32_t timeout) {
     assert(WaitForSingleObject(releasePreparation, 10000) == WAIT_OBJECT_0);
     return nullptr;
 }
-static int AddPage(FH2Mod*, const FH2Page* value) { page = *value; return 1; }
+static int AddPage(FH2Mod*, const FH2Page* value) {
+    if (!strcmp(value->key, "Travel")) travelPage = *value;
+    else page = *value;
+    return 1;
+}
+static int SetRows(FH2Mod*, const char* key, const FH2PageRow* rows, uint32_t count) {
+    assert(!strcmp(key, "Travel"));
+    travelRows.clear();
+    for (uint32_t i = 0; i < count; ++i)
+        travelRows.emplace_back(rows[i].key ? rows[i].key : "");
+    return 1;
+}
+static int SetHints(FH2Mod*, const char* key, const char* const*, uint32_t count) {
+    assert(!strcmp(key, "Travel") && count == 2);
+    return 1;
+}
+static int ShowHint(FH2Mod*, const char* key, int index, uint32_t) {
+    assert(!strcmp(key, "Travel"));
+    travelHint = index;
+    return 1;
+}
 static int AddTranslation(FH2Mod*, const char* locale, const char* text, size_t size) {
     assert(translations.emplace(locale, std::string(text, size)).second);
     return 1;
 }
 static int SetXaml(FH2Mod*, const char*, const char*, const char* text, const char*) {
     assert(strstr(text, "Storm Island"));
-    return 1;
+    return officialPlatform ? 0 : 1;
 }
 static int SetSlot(FH2Mod*, const char*, int, int) { return 1; }
 static int GetSlot(FH2Mod*, const char*, int) { return 0; }
-static int TileText(FH2Mod*, const char*, const char*) { return 1; }
+static int TileText(FH2Mod*, const char*, const char*) { return officialPlatform ? 0 : 1; }
 static int AddCommand(FH2Mod*, const char*, const char*, FH2CommandFn, void*) { return 1; }
 static void Sql(FH2Mod*, const char*) { assert(GetCurrentThreadId() == initThread); ++sqlCalls; }
 static void ApplyDatabase(FH2Mod*) { assert(false); }
@@ -69,6 +92,7 @@ static std::string Call(const char* command, const char* args = "") {
 int wmain(int argc, wchar_t** argv) {
     assert(argc == 2 || argc == 3);
     const bool installed = argc == 3;
+    officialPlatform = !wcscmp(argv[1], L"official");
     const bool probes = !wcscmp(argv[1], L"probes");
     const bool armed = installed || probes || !wcscmp(argv[1], L"armed");
     wchar_t temp[MAX_PATH], filename[MAX_PATH];
@@ -109,12 +133,15 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring mount = root.wstring();
     FH2ModApi api = {};
     api.size = sizeof api;
-    api.api_version = 12;
+    api.api_version = officialPlatform ? 14 : 12;
     api.azimuth_dir = runtime.c_str();
     api.game_dir = mount.c_str();
     api.register_mod = Register;
     api.log = TestLog;
     api.add_page = AddPage;
+    api.set_page_rows = SetRows;
+    api.set_page_hints = SetHints;
+    api.show_page_hint = ShowHint;
     api.add_translation = AddTranslation;
     api.set_page_xaml = SetXaml;
     api.set_page_slot = SetSlot;
@@ -168,6 +195,11 @@ int wmain(int argc, wchar_t** argv) {
                        label.mainland + "\"") != std::string::npos);
     }
     assert(!strcmp(page.title, "TRACKS"));
+    assert(travelPage.on_open && travelPage.on_select && !travelPage.tile);
+    travelPage.on_open(nullptr, "Travel");
+    assert(travelRows.size() == 1 && travelRows[0].empty());
+    travelPage.on_select(nullptr, "Travel", "track_10000");
+    assert(travelHint == 1);
     assert(!strcmp(BrowserTileTitle(nullptr, nullptr), "TRACKS"));
     assert(TrackBrowser::Content({}).find("Text=\"TRACKS\"") != std::string::npos);
     assert(sqlCalls == (armed ? 1u : 0u));
@@ -208,6 +240,8 @@ int wmain(int argc, wchar_t** argv) {
         assert(files == 0);
         assert(g_tracks.size() == 1 && !g_tracks[0].experimental);
         assert(Call("list").find("Track activation disabled") != std::string::npos);
+        travelPage.on_open(nullptr, "Travel");
+        assert(travelRows.size() == 1 && travelRows[0] == "track_10000");
     }
     assert(std::filesystem::remove(manifest));
     assert(std::filesystem::remove(sqlPath));
