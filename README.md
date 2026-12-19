@@ -29,14 +29,6 @@ from a custom track, select the Airport row to return. This row-based menu
 does not need the custom platform's dedicated browser. It requires the
 track runtime to be ready and settled free roam, just like the browser.
 
-The custom browser platform is based on upstream FH2 Mod Platform `v2.10.0`.
-To reproduce its source, check out that tag and apply
-`native_track_browser_210.patch` with `git apply`. Build the platform with its
-normal CMake toolchain. Azimuth 1.0.4 loads `DWrite.dll`; if distributing
-`d3dcompiler_47.dll` as well, use the matching build. The featured browser
-API is a custom extension, not part of the standard API 14. The fallback
-travel menu also works with the standard platform.
-
 ## What's new in 0.7.6
 
 - Fixed a Power Lap post-race freeze on saves with a completed current championship.
