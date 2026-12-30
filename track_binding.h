@@ -6,6 +6,7 @@
 #include "track_live.h"
 #include "track_jobs.h"
 #include "track_lifecycle.h"
+#include "track_bucket_list.h"
 #include <windows.h>
 #include <vector>
 #ifdef TRACKLOADER_PLAYER_PROBE
@@ -642,19 +643,26 @@ public:
             }
             launched = true;
         }
+        const char* launchFlow = flow;
+        if (!visit && TrackBucketList::IsBucketListActivationFlow(flow))
+            launchFlow = TrackBucketList::RedirectDunsfoldActivation(flow, OnDunsfold());
         Execution scope(visit && !visit->failed ? visit : nullptr, component);
-        bool result = originalLaunch(component, flow);
+        bool result = originalLaunch(component, launchFlow);
+        if (launchFlow != flow)
+            api->log(mod, result ?
+                "Top Gear: redirected Dunsfold Bucket List activation to solo Power Lap" :
+                "error: Top Gear: Dunsfold Bucket List activation redirect was rejected");
 #ifdef TRACKLOADER_PLAYER_PROBE
-        TrackRaceProbe::Flow(flow, result);
+        TrackRaceProbe::Flow(launchFlow, result);
 #endif
 #ifdef TRACKLOADER_COMPARISON_DIAGNOSTICS
         static std::atomic<unsigned> flowSamples{0};
         TrackLive::MapState map;
         std::string mapError;
-        if (flow && TrackLive::CaptureMap(base, map, mapError) &&
+        if (launchFlow && TrackLive::CaptureMap(base, map, mapError) &&
             (map.current == 542 || map.current == 308 || map.current >= 10000) &&
             flowSamples.fetch_add(1, std::memory_order_relaxed) < 800) {
-            api->log(mod, ("comparison flow: " + std::string(flow) + " accepted=" +
+            api->log(mod, ("comparison flow: " + std::string(launchFlow) + " accepted=" +
                 std::to_string(result) + " current=" + std::to_string(map.current) +
                 " target=" + std::to_string(map.target)).c_str());
         }

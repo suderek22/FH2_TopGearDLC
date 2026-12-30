@@ -14,7 +14,6 @@ from build_prop_test import atomic_write, digest
 HERE = Path(__file__).parent
 FILES = HERE / "power-lap"
 SOLO_SQL = HERE / "solo_power_lap.sql"
-SOLO_TRIGGER = HERE / "solo_signup.tz"
 SOURCE = PROJECT / "test-0.7.5-rc1-runway-paint/fh2-mods/CustomTracks/TopGear"
 TARGET = FILES / "staged-0.7.5/TopGear"
 GLOBAL_MEDIA_OVERRIDES = (
@@ -154,6 +153,16 @@ def build(stock_database, installed_profiles):
             assert test.execute(
                 "SELECT COUNT(*) FROM AnthemEventParticipants WHERE AnthemEventId = 90751"
             ).fetchone() == (0,)
+            assert test.execute(
+                "SELECT B.CarId, B.Destination FROM BucketListChallenges B "
+                "JOIN BucketLists L ON L.ListId = B.ListId "
+                "WHERE L.MediaTrack = 10000 AND B.ListId = 7 AND B.SlotId = 63 "
+                "AND B.ChallengeId = 77"
+            ).fetchall() == [(2164, "283.04,0.23,220.75")]
+            assert test.execute(
+                "SELECT COUNT(*) FROM BucketListChallenges B "
+                "JOIN BucketLists L ON L.ListId = B.ListId WHERE L.MediaTrack = 10000"
+            ).fetchone() == (1,)
             for table in ("Events", "Races"):
                 query = f"SELECT * FROM {table} WHERE Id = 900000"
                 assert test.execute(query).fetchall() == stock.execute(query).fetchall()
@@ -165,7 +174,6 @@ def build(stock_database, installed_profiles):
         ("trackroutes/Route5075.nt", FILES / "Route5075.nt"),
         ("trackroutes/Route5076.nt", FILES / "Route5075.nt"),
         (trigger_rel, FILES / "signup.tz"),
-        ("triggerzones/tz_race_activations/solo_power_lap.tz", SOLO_TRIGGER),
     ):
         path = Path(report["override_relative_path"]) / relative
         destination = target_media / path
@@ -200,7 +208,7 @@ def build(stock_database, installed_profiles):
     loader = next(node for node in enter.findall("node")
                   if node.get("entity_group_file", "").endswith("_native_race"))
     trigger_nodes = []
-    for path in (trigger_rel, "triggerzones/tz_race_activations/solo_power_lap.tz"):
+    for path in (trigger_rel,):
         node = ET.Element(
             "node", state="free_roam_start.load_placeholder_trigger_zone",
             file_name="game:\\media\\tracks\\TopGearCPS\\" + path.replace("/", "\\"))
@@ -239,24 +247,6 @@ def build(stock_database, installed_profiles):
             prop = ET.SubElement(sign, "property", component=component, id=key)
         prop.set("value", value)
     entities.append(sign)
-    solo_sign = ET.fromstring(ET.tostring(sign))
-    solo_sign.set("id", "top_gear_solo_power_lap_sign")
-    solo_properties = {
-        ("activation_trigger", "TriggerZoneName"): "race_trigger_zone_rt5076",
-        ("activation_state_machine", "TargetFlow"): "trackloadercps.solo_power_lap_signup",
-        ("prompt", "TriggerPos"): "283.04,0.23,220.75",
-        ("activation_position", "Position"): "283.04,0.23,220.75",
-        ("map_element", "FilterType"): "bucket_list_slot",
-        ("map_element", "Position"): "283.04,0.23,220.75",
-        ("fast_travel_locator", "FallbackPosition"): "283.04,0.23,220.75",
-        ("hud_ar_ui", "Transform"): "1,0,0,0, 0,1,0,0, 0,0,1,0, 283.04,0.23,220.75,1",
-    }
-    for (component, key), value in solo_properties.items():
-        prop = solo_sign.find(f"property[@component='{component}'][@id='{key}']")
-        if prop is None:
-            prop = ET.SubElement(solo_sign, "property", component=component, id=key)
-        prop.set("value", value)
-    entities.append(solo_sign)
     # Keep the settled free-roam group visible. Load the race options only on input.
     static_rel = entity_rel.replace("_native_race.xml", "_static_route.xml")
     static_path = visit / "mediaoverride" / static_rel
@@ -304,6 +294,7 @@ def build(stock_database, installed_profiles):
         cutscene = ET.SubElement(racer, "component", type="CutsceneComponent", id=component_id)
         ET.SubElement(cutscene, "property", id="FileName", value=filename)
     solo_signup = ET.SubElement(flow, "state", id="solo_power_lap_signup")
+    ET.SubElement(solo_signup, "node", state="bucket_list_activation.hide_prompt")
     ET.SubElement(solo_signup, "node", state="global.ai_spawning_disable_and_wait")
     solo_entity_rel = "EntityModel/entities_trackloadercps_solo_power_lap.xml"
     solo_entity_path = visit / "mediaoverride" / solo_entity_rel

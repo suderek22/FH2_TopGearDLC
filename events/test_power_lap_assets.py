@@ -208,17 +208,14 @@ class PowerLapAssets(unittest.TestCase):
         self.assertTrue(values["prompt", "IconPath"].endswith("/campaign_event_circuit.png"))
         self.assertEqual(values["activation_state_machine", "TargetFlow"], "trackloadercps.power_lap_signup")
         self.assertEqual(values["prompt", "SpawnTriggerZone"], "true")
-        solo = static.find("entity[@id='top_gear_solo_power_lap_sign']")
-        self.assertIsNotNone(solo)
-        solo_values = {(p.get("component"), p.get("id")): p.get("value")
-                       for p in solo.findall("property")}
-        self.assertEqual(solo_values["activation_trigger", "TriggerZoneName"], "race_trigger_zone_rt5076")
-        self.assertEqual(solo_values["activation_state_machine", "TargetFlow"],
-                         "trackloadercps.solo_power_lap_signup")
-        self.assertEqual(solo_values["map_element", "FilterType"], "bucket_list_slot")
-        self.assertEqual(solo_values["map_element", "Position"], "283.04,0.23,220.75")
+        self.assertIsNone(static.find("entity[@id='top_gear_solo_power_lap_sign']"))
         flow = ET.parse(STAGE / "visit/mediaoverride/stateflow/trackloadercps.xml").getroot()
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_signup"]'))
+        self.assertEqual(
+            [node.get("state") for node in
+             flow.find('state[@id="solo_power_lap_signup"]').findall("node")],
+            ["bucket_list_activation.hide_prompt", "global.ai_spawning_disable_and_wait",
+             "global.load_entity_group"])
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_root"]'))
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_activation"]'))
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_restore_car"]'))

@@ -8,6 +8,10 @@ INSERT INTO "TrackLoaderCPS_SoloRegistrationGuard" VALUES (
     AND NOT EXISTS (SELECT 1 FROM AnthemEvents WHERE AnthemEventId = 90751)
     AND NOT EXISTS (SELECT 1 FROM AnthemEventRaces WHERE AnthemEventRaceId = 90751)
     AND NOT EXISTS (SELECT 1 FROM EventCars WHERE AnthemEventId = 90751)
+    AND EXISTS (SELECT 1 FROM BucketLists WHERE ListId = 7 AND MediaTrack = 10000)
+    AND EXISTS (SELECT 1 FROM BucketListChallenges
+                WHERE ListId = 7 AND SlotId = 63 AND ChallengeId = 77
+                  AND Destination = '287.577,0.384,195.185')
     AND EXISTS (SELECT 1 FROM Data_Car WHERE Id = 2164 AND MediaName = 'LAM_Huracan_15')
 );
 
@@ -63,5 +67,9 @@ INSERT INTO EventCars
 VALUES (90751, 2164, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+
+UPDATE BucketListChallenges
+SET CarId = 2164, Destination = '283.04,0.23,220.75'
+WHERE ListId = 7 AND SlotId = 63 AND ChallengeId = 77;
 
 DROP TABLE "TrackLoaderCPS_SoloRegistrationGuard";

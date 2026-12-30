@@ -14,12 +14,20 @@ its activation. It must not change the existing Stig race.
 
 The new registration uses race 90751, TrackId 10076, and a copy of route 5075
 as route 5076. It requests one lap and zero AI, and defines an EventCars row
-for the 2014 Huracan (car 2164). Its separate trigger and
-Bucket-List-style map marker use the requested coordinates. The native grid
-override is scoped to race 90751 plus track 10076/route 5076 on settled
-Dunsfold; the original race remains scoped to 90750 plus 10075/5075.
-Synthetic native tests and SQL execution against a disposable stock database
-pass. There has been no in-game verification.
+for the 2014 Huracan (car 2164). The existing Dunsfold Bucket List slot is
+updated to spawn car 2164 at X 283.04, Y 0.23, Z 220.75. Its activation flow is
+redirected to the solo-event signup flow only while the settled map is
+Dunsfold; the event's race options are then loaded on their own race entity.
+This replaces the experimental separate trigger and marker. The native grid
+override remains scoped to race 90751 plus track 10076/route 5076; the
+original race remains scoped to 90750 plus 10075/5075.
+
+The redirect is gated by the native `bucket_list_activation.root` flow and
+settled Dunsfold. The staged registration asserts that the custom track has
+exactly one Bucket List challenge row (challenge 77 / slot 63). This makes the
+handoff specific to the current custom Dunsfold registration, but the
+activation, parked-car spawn, race start and return still need in-game
+verification.
 
 The per-event activation-flow prototype waits for race options, then attempts
 the EventCars selection using the stock unload/load/focus/position-restore
@@ -40,14 +48,11 @@ whether it works for an IronMan race on the mainland still needs an in-game
 test. Stock IronMan examples use Island tracks. Do not install this partial
 runtime as a playable 0.7.8 test.
 
-The parked Huracan spawn is also unimplemented. The native Bucket List loader
-dynamically creates slots from database rows using a shared active-slot
-template whose activation target is `bucket_list_activation.root`; a row does
-not provide an event-specific flow target. Reusing a real slot would therefore
-start the Bucket List challenge flow instead of this circuit unless a scoped
-activation handoff is found. The event still needs in-game verification of
-car selection/restoration and safe finish, quit, retry, and failed-activation
-behavior.
+The event is not a playable test yet. The native launch hook substitutes the
+event signup flow for the slot's shared Bucket List target, but the engine's
+acceptance of that substituted flow and the slot's repeat-activation behavior
+have not been verified in game. Forced-car selection/restoration and safe
+finish, quit, retry, and failed-activation behavior also remain unverified.
 
 ## Current 0.7.5-rc5 candidate
 
