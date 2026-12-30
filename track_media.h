@@ -129,6 +129,45 @@ inline bool MediaPath(const std::string& name, const std::string& media) {
 inline bool VisitPath(const std::string& name) {
     return TrackLifecycle::Names{}.Contains(name);
 }
+inline std::string LowerPath(std::string path) {
+    std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
+    });
+    return path;
+}
+inline bool ArchivePath(const std::string& lower) {
+    return (lower.size() > 4 && !lower.compare(lower.size() - 4, 4, ".zip")) ||
+        (lower.size() > 8 && !lower.compare(lower.size() - 8, 8, ".minizip"));
+}
+// Lower-case media paths of the loose (non-archive) files a media.catalog lists. This is
+// a light read for startup bookkeeping; Package::Prepare still verifies every record.
+inline std::vector<std::string> CatalogLooseFiles(const std::wstring& catalog) {
+    std::vector<std::string> paths;
+    HANDLE file = CreateFileW(catalog.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return paths;
+    LARGE_INTEGER length = {};
+    std::string text;
+    if (GetFileSizeEx(file, &length) && length.QuadPart > 0 && length.QuadPart <= 2 * 1024 * 1024) {
+        text.resize(static_cast<size_t>(length.QuadPart));
+        DWORD read = 0;
+        if (!ReadFile(file, &text[0], static_cast<DWORD>(text.size()), &read, nullptr) || read != text.size())
+            text.clear();
+    }
+    CloseHandle(file);
+    for (size_t start = text.find('\n'); start != std::string::npos && ++start < text.size();) {
+        const size_t end = text.find('\n', start);
+        std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t first = line.find('\t'), last = line.rfind('\t');
+        if (first != std::string::npos && last != first && last + 1 < line.size()) {
+            std::string path = LowerPath(line.substr(last + 1));
+            if (!ArchivePath(path)) paths.push_back(path);
+        }
+        start = end;
+    }
+    return paths;
+}
 
 class Package {
     struct Entry {
@@ -142,6 +181,15 @@ class Package {
     FH2Mod* owner = nullptr;
 public:
     size_t Count() const { return entries.size(); }
+    // Lower-case media paths of the loose files Extra Options serves from mediaoverride.
+    std::vector<std::string> LoosePaths() const {
+        std::vector<std::string> paths;
+        for (const auto& entry : entries) {
+            std::string path = LowerPath(entry.path);
+            if (!ArchivePath(path)) paths.push_back(path);
+        }
+        return paths;
+    }
     // Lower-case game paths of the zip/minizip archives that need a native mount.
     std::vector<std::string> ArchivePaths() const {
         std::vector<std::string> paths;

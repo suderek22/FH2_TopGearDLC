@@ -16,6 +16,7 @@ for search_path in (PROJECT, HERE):
 
 from build_media import media_catalog
 from build_prop_test import atomic_write, digest
+from build_visit import validate_exit_targets
 
 FILES = HERE / "power-lap"
 SOLO_SQL = HERE / "solo_power_lap.sql"
@@ -56,12 +57,29 @@ def add_solo_race_flow(flow, race_group):
     ET.SubElement(activation, "node", state="global.stop_car_gradual")
     ET.SubElement(activation, "node", state="in_game_ui.enter_keep_ai", stop_car="true")
     ET.SubElement(activation, "node", state="race_trigger_activation.set_radio_mode_race_activation")
+    # Exit targets name sibling nodes (as race_trigger_activation.activate_race_flow
+    # does); the native compiler rejects state ids there.
     entry = ET.SubElement(activation, "node", id="race_entry",
                           state="race_trigger_activation.offline_race_entry_flow")
-    ET.SubElement(entry, "exit", id="enter_race", target="solo_power_lap_prepare")
-    ET.SubElement(entry, "exit", id="exit_flow", target="solo_power_lap_freeroam")
-    ET.SubElement(entry, "exit", id="enter_road_trip", target="solo_power_lap_freeroam")
-    ET.SubElement(entry, "exit", id="enter_showcase", target="solo_power_lap_freeroam")
+    ET.SubElement(entry, "exit", id="enter_race", target="prepare_race")
+    ET.SubElement(entry, "exit", id="exit_flow", target="prepare_for_freeroam")
+    ET.SubElement(entry, "exit", id="enter_road_trip", target="prepare_for_freeroam")
+    ET.SubElement(entry, "exit", id="enter_showcase", target="prepare_for_freeroam")
+    ET.SubElement(activation, "node", id="prepare_race", state="solo_power_lap_prepare")
+    ET.SubElement(activation, "node", id="set_ready_flag", state="global.set_ready")
+    ET.SubElement(activation, "node", id="_enable_mixer_snapshot",
+                  state="global.enable_mixer_snapshot", snapshot="BASE_Loading")
+    ET.SubElement(activation, "node", id="_switch_render_mode_race",
+                  state="global.switch_render_mode_race")
+    announce_ready = ET.SubElement(activation, "node", id="announce_ready", state="global.broadcast_event",
+                                   event="TrackLoaderCpsSoloPowerLapRaceReady")
+    ET.SubElement(announce_ready, "exit", target=".exit")
+    ET.SubElement(activation, "node", id="prepare_for_freeroam",
+                  state="race_trigger_activation.prepare_for_free_roam")
+    ET.SubElement(activation, "node", id="set_radio_mode_free_roam", state="global.set_radio_mode_free_roam")
+    freeroam_render = ET.SubElement(activation, "node", id="_switch_render_mode_free_roam",
+                                    state="global.switch_render_mode_race")
+    ET.SubElement(freeroam_render, "exit", target=".exit")
     prepare = ET.SubElement(flow, "state", id="solo_power_lap_prepare")
     ET.SubElement(prepare, "node", state="race_trigger_activation.prepare_offline_race_activation")
     ET.SubElement(prepare, "node", state="global.unload_player_car")
@@ -70,23 +88,6 @@ def add_solo_race_flow(flow, race_group):
     ET.SubElement(prepare, "node", state="global.wait_for_loading_complete")
     ET.SubElement(prepare, "node", state="global.load_entity_group",
                   entity_group_file="entities_route_race", allow_replace_if_group_exists="true")
-    ready = ET.SubElement(prepare, "node", id="set_ready_flag", state="global.set_ready")
-    ET.SubElement(ready, "exit", target="solo_power_lap_enter_race")
-    enter_race = ET.SubElement(flow, "state", id="solo_power_lap_enter_race")
-    ET.SubElement(enter_race, "node", state="global.enable_mixer_snapshot", snapshot="BASE_Loading")
-    switch_render = ET.SubElement(enter_race, "node", id="switch_render_mode_race",
-                                  state="global.switch_render_mode_race")
-    ET.SubElement(switch_render, "exit", target="solo_power_lap_announce_ready")
-    announce_ready = ET.SubElement(flow, "state", id="solo_power_lap_announce_ready")
-    ET.SubElement(announce_ready, "node", state="global.broadcast_event",
-                  event="TrackLoaderCpsSoloPowerLapRaceReady")
-    freeroam = ET.SubElement(flow, "state", id="solo_power_lap_freeroam")
-    ET.SubElement(freeroam, "node", state="race_trigger_activation.prepare_for_free_roam")
-    radio = ET.SubElement(freeroam, "node", state="global.set_radio_mode_free_roam")
-    ET.SubElement(radio, "exit", target="solo_power_lap_freeroam_render_mode")
-    freeroam_render = ET.SubElement(flow, "state", id="solo_power_lap_freeroam_render_mode")
-    freeroam_switch = ET.SubElement(freeroam_render, "node", state="global.switch_render_mode_race")
-    ET.SubElement(freeroam_switch, "exit", target=".exit")
     restore = ET.SubElement(flow, "state", id="solo_power_lap_restore_car")
     ET.SubElement(restore, "node", state="global.wait_for_event",
                   event="TrackLoaderCpsSoloPowerLapRaceReady")
@@ -302,6 +303,7 @@ def build(stock_database, installed_profiles, source_package=SOURCE, output=TARG
                   entity_group_file=Path(solo_entity_rel).stem, allow_replace_if_group_exists="true",
                   wait_for_state_machine_exit="false")
     solo_race_group = add_solo_race_flow(flow, race_group)
+    validate_exit_targets(flow)
     updates = ((flow_rel, flow_path, flow), (entity_rel, entity_path, race_group),
                (solo_entity_rel, solo_entity_path, solo_race_group),
                (static_rel, static_path, static_group))

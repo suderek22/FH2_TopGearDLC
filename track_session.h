@@ -105,10 +105,26 @@ class Driver {
         auto self = static_cast<Driver*>(user);
         return self->flows.Ensure(group, error, self->lifecycle);
     }
+    // An entry that failed before its state machine launched never left mainland free roam.
+    // Holding the lease would keep blocking the native pause menu for the rest of the session.
+    void ReleaseUnlaunchedEntry() {
+        if (state != State::Entering || !cooperation || !cooperation->held() ||
+            entry.launched || entry.swaps || entry.restores) return;
+        TrackLive::MapState map;
+        std::string error;
+        if (!TrackLive::CaptureMap(base, map, error) || !map.Settled() || map.current != 542) return;
+        char message[512] = {};
+        if (cooperation->release(message, sizeof message))
+            api->log(mod, "failed entry never launched; mainland pause menu released");
+        else
+            api->log(mod, ("error: failed entry could not release the mainland pause menu: " +
+                           std::string(message)).c_str());
+    }
     void Fail(const std::string& error) {
         saves.PassThrough(false);
         TrackSaveSanitize::Disarm();
         RestorePauseMap();
+        ReleaseUnlaunchedEntry();
         state = State::Failed;
         detail = error;
         api->log(mod, ("error: " + error +

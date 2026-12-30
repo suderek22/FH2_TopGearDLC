@@ -51,6 +51,7 @@ struct Track {
     TrackTimeWeather::Preset timeWeather;
     TrackPauseMap::Preset pauseMap;
     std::wstring manifest;
+    bool restartRequired = false;
 };
 static const FH2ModApi* g_api;
 static FH2Mod* g_mod;
@@ -64,6 +65,8 @@ static std::mutex g_startupMutex;
 static std::string g_startup = "diagnostic packs only";
 static HANDLE g_protectionThread = nullptr;
 static uintptr_t g_protectedBase = 0;
+static std::atomic<bool> g_codeReady{false};
+static std::set<std::string> g_overridesAbsentAtStart;
 static std::string g_protectionError;
 static std::vector<TrackBrowser::Item> g_browser;
 static std::mutex g_browserMutex;
@@ -288,7 +291,7 @@ static void RegisterBrowser(bool preparing) {
         TrackBrowser::Item item;
         item.id = track.id;
         item.name = track.name;
-        item.playable = track.experimental;
+        item.playable = track.experimental && !track.restartRequired;
         item.reason = track.reason;
         item.author = ManifestText(track.manifest, L"Track", L"Author");
         item.version = ManifestText(track.manifest, L"Track", L"Version");
@@ -377,7 +380,7 @@ static void TravelMenuSelect(void*, const char*, const char* key) {
     } else {
         for (const auto& track : g_tracks) {
             if ("track_" + std::to_string(track.id) != key) continue;
-            if (!track.experimental) error = track.reason;
+            if (!track.experimental || track.restartRequired) error = track.reason;
             else queued = session->QueueEntry(track.id, track.arrival, track.lifecycle,
                                                track.restoreSavingOnReturn, track.timeWeather,
                                                track.pauseMap, error, track.saveDuringVisit);
@@ -527,6 +530,7 @@ static DWORD WINAPI ProtectSession(void* argument) {
     std::unique_ptr<std::wstring> manifest(static_cast<std::wstring*>(argument));
     Log("waiting for FH2 game code; time spent in the Azimuth launcher has no timeout");
     g_protectedBase = reinterpret_cast<uintptr_t>(g_api->wait_for_code(INFINITE));
+    g_codeReady.store(g_protectedBase != 0, std::memory_order_release);
     if (!g_protectedBase) {
         g_protectionError = "FH2 game code unavailable for early native protection";
         StartupFailure(g_protectionError);
@@ -795,7 +799,7 @@ static void Commands(void*, const char* command, const char* args, char* reply, 
                 for (int i = 0; i < 3; ++i)
                     result += (i ? "," : "") + std::to_string(found->arrival.position[i]);
             }
-        } else if (found && found->experimental && !strcmp(command, "travel")) {
+        } else if (found && found->experimental && !found->restartRequired && !strcmp(command, "travel")) {
             auto session = g_session.load();
             std::string error;
             result = !session ? "error: experimental native startup is not available" :
@@ -874,6 +878,48 @@ static void RegisterTrackRows(const std::wstring& root) {
         Log("queued early database registration for track " + std::to_string(id));
     } while (FindNextFileW(search, &entry));
     FindClose(search);
+}
+
+// Extra Options indexes mediaoverride file names when the game first reads media. A loose
+// file first created after that (first install, an update that adds files, or a pack
+// refused last session) stays invisible until the next launch; new content in a file
+// name it already indexed is read normally. Archives mount natively and are unaffected.
+static void SnapshotOverrides(const std::wstring& root) {
+    if (!g_api->game_dir || !*g_api->game_dir) return;
+    const std::wstring overrides = std::wstring(g_api->game_dir) + L"\\mediaoverride\\";
+    WIN32_FIND_DATAW pack = {};
+    HANDLE packs = FindFirstFileW((root + L"\\*").c_str(), &pack);
+    if (packs == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(pack.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (pack.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || pack.cFileName[0] == L'.') continue;
+        const std::wstring folder = root + L"\\" + pack.cFileName;
+        WIN32_FIND_DATAW part = {};
+        HANDLE parts = FindFirstFileW((folder + L"\\*").c_str(), &part);
+        if (parts == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!(part.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || part.cFileName[0] == L'.') continue;
+            for (const auto& path : TrackMedia::CatalogLooseFiles(folder + L"\\" + part.cFileName + L"\\media.catalog"))
+                if (GetFileAttributesW((overrides + std::wstring(path.begin(), path.end())).c_str()) ==
+                    INVALID_FILE_ATTRIBUTES)
+                    g_overridesAbsentAtStart.insert(path);
+        } while (FindNextFileW(parts, &part));
+        FindClose(parts);
+    } while (FindNextFileW(packs, &pack));
+    FindClose(packs);
+}
+// Called after publication, so a race with the game's first media read asks for a restart
+// rather than allowing travel into files the game cannot see.
+static std::string UnindexedOverride(const TrackMedia::Package& media, const TrackMedia::Package& visit) {
+    if (!g_codeReady.load(std::memory_order_acquire) || !g_api->game_dir || !*g_api->game_dir) return {};
+    const std::wstring overrides = std::wstring(g_api->game_dir) + L"\\mediaoverride\\";
+    for (const auto* package : {&media, &visit})
+        for (const auto& path : package->LoosePaths())
+            if (g_overridesAbsentAtStart.count(path) &&
+                GetFileAttributesW((overrides + std::wstring(path.begin(), path.end())).c_str()) !=
+                    INVALID_FILE_ATTRIBUTES)
+                return path;
+    return {};
 }
 
 static void DiscoverTracks(const std::wstring& root) {
@@ -969,6 +1015,7 @@ static void DiscoverTracks(const std::wstring& root) {
             TrackPose::Pose arrival = {};
             bool restoreSavingOnReturn = false;
             bool saveDuringVisit = false;
+            bool restartRequired = false;
             std::string visitDigest;
             if (experimental) {
                 wchar_t sessionOnly[16] = {}, visitDirectory[80] = {}, visitHash[80] = {},
@@ -1029,6 +1076,13 @@ static void DiscoverTracks(const std::wstring& root) {
                     continue;
                 }
                 if (!g_experimentalId) g_experimentalId = id;
+                const std::string unindexed = UnindexedOverride(*package, *visit);
+                if (!unindexed.empty()) {
+                    restartRequired = true;
+                    detail = "Installed or updated while the game was running. Restart the game to travel.";
+                    Log("track " + std::to_string(id) + ": " + unindexed +
+                        " was created after Extra Options indexed mediaoverride; travel waits for a game restart");
+                }
                 saveDuringVisit = !wcscmp(duringVisit, L"1");
                 restoreSavingOnReturn = saveDuringVisit || !wcscmp(restore, L"1");
                 if (saveDuringVisit)
@@ -1044,6 +1098,7 @@ static void DiscoverTracks(const std::wstring& root) {
             added.saveDuringVisit = saveDuringVisit;
             added.timeWeather = timeWeather;
             added.manifest = path;
+            added.restartRequired = restartRequired;
             if (experimental && added.media) ReadPauseMap(path, id, added.pauseMap);
             Log("reserved track " + std::to_string(id) + ": " + label +
                 (experimental ? "; experimental: " : "; blocked: ") + detail);
@@ -1123,6 +1178,8 @@ FH2MOD_EXPORT int fh2mod_init(const FH2ModApi* api) {
     Log("runtime=" + Utf8(api->azimuth_dir) +
         "; custom track and visit files publish through Mount\\mediaoverride; track archives mount natively at runtime");
     const std::wstring mods = std::wstring(api->azimuth_dir) + L"\\fh2-mods";
+    SnapshotOverrides(mods + L"\\CustomTracks");
+    SnapshotOverrides(mods + L"\\TrackPacks");
 #ifdef TRACKLOADER_PLAYER_PROBE
     TrackRaceProbe::enabled = GetPrivateProfileIntW(
         L"Debug", L"PROBES", 0, (mods + L"\\TrackLoader.ini").c_str()) == 1;

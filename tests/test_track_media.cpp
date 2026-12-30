@@ -32,6 +32,13 @@ int wmain(int argc, wchar_t** argv) {
     assert(package.Count() == 0);
     assert(package.Prepare(argv[1], "TopGearCPS", expected, error, visit));
     assert(package.Count() >= 2);
+    // Startup bookkeeping reads the same loose (non-archive) files that publication pins.
+    const auto loose = package.LoosePaths();
+    assert(TrackMedia::CatalogLooseFiles(std::wstring(argv[1]) + L"\\media.catalog") == loose);
+    assert(loose.size() + package.ArchivePaths().size() == package.Count());
+    for (const auto& path : loose)
+        assert(path == TrackMedia::LowerPath(path) && !TrackMedia::ArchivePath(path));
+    assert(TrackMedia::CatalogLooseFiles(std::wstring(argv[1]) + L"\\missing.catalog").empty());
     if (argc == 3) {
         printf("Native preflight verified and pinned %zu media files; no overrides published.\n", package.Count());
         return 0;

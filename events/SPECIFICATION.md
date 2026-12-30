@@ -68,6 +68,32 @@ slot's repeat-activation behavior have not been verified in game. Forced-car
 selection/restoration and safe finish, quit, retry, and failed-activation
 behavior also remain unverified.
 
+**Travel test failures fixed; in-game test pending:** the second candidate
+published its catalog but failed travel in three ways.
+
+- The engine's flow compiler rejected the solo flow because its exits named
+  states rather than sibling nodes ("solo_power_lap_enter_race: Node is used
+  but not defined"). Activation is now a single sequential state; its race
+  entry exits to sibling nodes (`prepare_race` or `prepare_for_freeroam`), and
+  the prepare state's nodes run in sequence without exits. `build_visit.py` now
+  rejects any exit target that is not a sibling node, `<node>.<entry>`,
+  `.exit`, `.`, or a declared `.<exit>`, before the package is staged.
+- Extra Options indexes `Mount\mediaoverride` file names once, at the game's
+  first media read. Loose files first created after that point are invisible
+  until restart (content updates to already indexed names, and runtime-mounted
+  archives, are unaffected). The runtime records which catalog loose files
+  were absent at startup. If one of them is published only after game code is
+  ready, the track remains listed but not playable, with "Installed or updated
+  while the game was running. Restart the game to travel."
+- A travel entry that failed before launching any session (for example a
+  rejected flow) kept the cooperation lease, which blocked the mainland pause
+  menu for the rest of the session. The failure now releases the lease when
+  no load, swap or restore has run and the settled map is still mainland 542.
+  Saving remains held for that session.
+
+The empty first travel click in that test was not received by the runtime
+(no row selection was logged), so it is outside the Top Gear package.
+
 ## Current 0.7.5-rc5 candidate
 
 The user confirmed rc4's changes worked and the Astra was selected, but the AI name was blank in race and results. The dedicated AI row now uses AIPlayers string reference `0x801dfffe`; a signature-guarded platform-chained lookup returns `Stig` only for that unused table/key. Synthetic native and asset tests pass; **the name still needs in-game confirmation**. The previously confirmed race, marker, camera, grid and checkpoint assets are unchanged.

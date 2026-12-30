@@ -9,6 +9,7 @@ import zipfile
 
 from build_power_lap_race_assets import build_intro_scene
 from build_power_lap_route import DIRECTION, SPAWN
+from build_visit import validate_exit_targets
 from stage_power_lap import add_solo_race_flow, render_visit_catalog
 
 HERE = Path(__file__).parent
@@ -90,41 +91,39 @@ class PowerLapAssets(unittest.TestCase):
         self.assertEqual(states["solo_power_lap_root"].find("node").get("state"),
                          "solo_power_lap_activation")
 
-        activation_states = [node.get("state") for node in states["solo_power_lap_activation"].findall("node")]
-        self.assertEqual(activation_states, [
-            "race_trigger_activation.load_cutscenes", "global.stop_car_gradual",
-            "in_game_ui.enter_keep_ai", "race_trigger_activation.set_radio_mode_race_activation",
-            "race_trigger_activation.offline_race_entry_flow"])
+        activation = states["solo_power_lap_activation"]
+        self.assertEqual([(node.get("id"), node.get("state")) for node in activation.findall("node")], [
+            (None, "race_trigger_activation.load_cutscenes"), (None, "global.stop_car_gradual"),
+            (None, "in_game_ui.enter_keep_ai"), (None, "race_trigger_activation.set_radio_mode_race_activation"),
+            ("race_entry", "race_trigger_activation.offline_race_entry_flow"),
+            ("prepare_race", "solo_power_lap_prepare"), ("set_ready_flag", "global.set_ready"),
+            ("_enable_mixer_snapshot", "global.enable_mixer_snapshot"),
+            ("_switch_render_mode_race", "global.switch_render_mode_race"),
+            ("announce_ready", "global.broadcast_event"),
+            ("prepare_for_freeroam", "race_trigger_activation.prepare_for_free_roam"),
+            ("set_radio_mode_free_roam", "global.set_radio_mode_free_roam"),
+            ("_switch_render_mode_free_roam", "global.switch_render_mode_race")])
+        self.assertEqual({exit.get("id"): exit.get("target")
+                          for exit in activation.findall("node[@id='race_entry']/exit")}, {
+            "enter_race": "prepare_race", "exit_flow": "prepare_for_freeroam",
+            "enter_road_trip": "prepare_for_freeroam", "enter_showcase": "prepare_for_freeroam"})
+        self.assertEqual(activation.find("node[@id='announce_ready']").get("event"),
+                         "TrackLoaderCpsSoloPowerLapRaceReady")
+        self.assertEqual(activation.find("node[@id='announce_ready']/exit").get("target"), ".exit")
+        self.assertEqual(activation.find("node[@id='_switch_render_mode_free_roam']/exit").get("target"), ".exit")
         prepare_states = [node.get("state") for node in states["solo_power_lap_prepare"].findall("node")]
         self.assertEqual(prepare_states, [
             "race_trigger_activation.prepare_offline_race_activation", "global.unload_player_car",
             "global.load_player_car", "global.restore_car_position", "global.wait_for_loading_complete",
-            "global.load_entity_group", "global.set_ready"])
+            "global.load_entity_group"])
         self.assertEqual(
             states["solo_power_lap_prepare"].find("node[@state='global.load_player_car']").get("set_focus_car"),
             "true")
-        self.assertEqual(
-            states["solo_power_lap_prepare"].find("node[@id='set_ready_flag']/exit").get("target"),
-            "solo_power_lap_enter_race")
-        self.assertEqual(
-            [node.get("state") for node in states["solo_power_lap_enter_race"].findall("node")],
-            ["global.enable_mixer_snapshot", "global.switch_render_mode_race"])
-        self.assertEqual(
-            states["solo_power_lap_enter_race"].find(
-                "node[@state='global.switch_render_mode_race']/exit").get("target"),
-            "solo_power_lap_announce_ready")
-        self.assertEqual(
-            [node.get("state") for node in states["solo_power_lap_announce_ready"].findall("node")],
-            ["global.broadcast_event"])
-        self.assertEqual(
-            [node.get("state") for node in states["solo_power_lap_freeroam"].findall("node")],
-            ["race_trigger_activation.prepare_for_free_roam", "global.set_radio_mode_free_roam"])
-        self.assertEqual(
-            states["solo_power_lap_freeroam"].find("node[@state='global.set_radio_mode_free_roam']/exit").get("target"),
-            "solo_power_lap_freeroam_render_mode")
-        self.assertEqual(
-            states["solo_power_lap_announce_ready"].find("node[@state='global.broadcast_event']").get("event"),
-            "TrackLoaderCpsSoloPowerLapRaceReady")
+        self.assertFalse(states["solo_power_lap_prepare"].findall("node/exit"))
+        self.assertEqual(set(states), {
+            "solo_power_lap_root", "solo_power_lap_activation", "solo_power_lap_prepare",
+            "solo_power_lap_restore_car"})
+        validate_exit_targets(flow)
         restore_states = [node.get("state") for node in states["solo_power_lap_restore_car"].findall("node")]
         self.assertEqual(restore_states, [
             "global.wait_for_event", "global.wait_for_event", "global.wait_for_event", "global.unload_player_car",
@@ -137,6 +136,30 @@ class PowerLapAssets(unittest.TestCase):
                          "TrackLoaderCpsSoloPowerLapRaceReady")
         self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[1].get("event"), "RaceQuit")
         self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[2].get("event"), "StartDriving")
+
+    def test_exit_targets_must_name_sibling_nodes_or_declared_exits(self):
+        valid = ET.fromstring("""
+            <stategroup id="trackloadercps">
+              <state id="outer">
+                <exit id="done" />
+                <node id="first" state="global.is_in_rivals_event">
+                  <exit id="yes" target="second" />
+                  <exit id="no" target=".done" />
+                </node>
+                <node id="second" state="inner">
+                  <exit target="first.entry" />
+                </node>
+                <node state="global.set_ready"><exit target=".exit" /></node>
+              </state>
+              <state id="inner" />
+            </stategroup>
+        """)
+        validate_exit_targets(valid)
+        for target in ("inner", ".undeclared", "missing.entry", "second."):
+            group = ET.fromstring(ET.tostring(valid))
+            group.find("state/node[@id='first']/exit[@id='yes']").set("target", target)
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                validate_exit_targets(group)
 
     def test_only_requested_gate_changes(self):
         baseline = locators(FILES / "staged-21-grid-map-restored/TopGear/media/mediaoverride/tracks/TopGearCPS/trackroutes/Route5075.nt")

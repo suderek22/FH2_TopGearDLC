@@ -199,7 +199,30 @@ def static_route_group():
     return root
 
 
+def validate_exit_targets(root):
+    """Exit targets must name a sibling node, <node>.<entry>, .exit/. or an exit the state declares."""
+    for state in root.findall("state"):
+        nodes = {node.get("id") for node in state.findall("node") if node.get("id")}
+        declared = {exit.get("id") for exit in state.findall("exit") if exit.get("id")}
+        for node in state.findall("node"):
+            for exit in node.findall("exit"):
+                target = exit.get("target")
+                if target in (".exit", "."):
+                    continue
+                if target and target.startswith("."):
+                    valid = target[1:] in declared
+                elif target and "." in target:
+                    name, suffix = target.split(".", 1)
+                    valid = name in nodes and bool(suffix)
+                else:
+                    valid = target in nodes
+                if not valid:
+                    raise ValueError(f"State {state.get('id')} exit target {target} is not a sibling node "
+                                     "or declared exit")
+
+
 def validate_native(root, archive):
+    validate_exit_targets(root)
     groups = {}
     with zipfile.ZipFile(archive) as source:
         for name in source.namelist():
