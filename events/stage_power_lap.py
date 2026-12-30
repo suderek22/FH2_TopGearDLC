@@ -39,6 +39,72 @@ GLOBAL_MEDIA_OVERRIDES = (
 )
 
 
+def add_solo_race_flow(flow, race_group):
+    root = ET.SubElement(flow, "state", id="solo_power_lap_root")
+    control = ET.SubElement(root, "behavior", id="GameControlWrapper",
+                            force_take_control="false", allow_failure="true")
+    ET.SubElement(control, "transition", id="onFailedToTakeControl")
+    ET.SubElement(root, "node", state="solo_power_lap_activation")
+    activation = ET.SubElement(flow, "state", id="solo_power_lap_activation")
+    ET.SubElement(activation, "behavior", id="GameControlWrapper")
+    ET.SubElement(activation, "behavior", id="SystemSpeechEventWrapper", context="GenericUIMenu")
+    ET.SubElement(activation, "node", state="race_trigger_activation.load_cutscenes")
+    ET.SubElement(activation, "node", state="global.stop_car_gradual")
+    ET.SubElement(activation, "node", state="in_game_ui.enter_keep_ai", stop_car="true")
+    ET.SubElement(activation, "node", state="race_trigger_activation.set_radio_mode_race_activation")
+    entry = ET.SubElement(activation, "node", id="race_entry",
+                          state="race_trigger_activation.offline_race_entry_flow")
+    ET.SubElement(entry, "exit", id="enter_race", target="solo_power_lap_prepare")
+    ET.SubElement(entry, "exit", id="exit_flow", target="solo_power_lap_freeroam")
+    ET.SubElement(entry, "exit", id="enter_road_trip", target="solo_power_lap_freeroam")
+    ET.SubElement(entry, "exit", id="enter_showcase", target="solo_power_lap_freeroam")
+    prepare = ET.SubElement(flow, "state", id="solo_power_lap_prepare")
+    ET.SubElement(prepare, "node", state="race_trigger_activation.prepare_offline_race_activation")
+    ET.SubElement(prepare, "node", state="global.unload_player_car")
+    ET.SubElement(prepare, "node", state="global.load_player_car")
+    ET.SubElement(prepare, "node", state="global.wait_for_loading_complete")
+    ET.SubElement(prepare, "node", state="global.load_entity_group",
+                  entity_group_file="entities_route_race", allow_replace_if_group_exists="true")
+    ready = ET.SubElement(prepare, "node", id="set_ready_flag", state="global.set_ready")
+    ET.SubElement(ready, "exit", target="solo_power_lap_enter_race")
+    enter_race = ET.SubElement(flow, "state", id="solo_power_lap_enter_race")
+    ET.SubElement(enter_race, "node", state="global.broadcast_event",
+                  event="TrackLoaderCpsSoloPowerLapRaceReady")
+    ET.SubElement(enter_race, "node", state="global.enable_mixer_snapshot", snapshot="BASE_Loading")
+    switch_render = ET.SubElement(enter_race, "node", id="switch_render_mode_race",
+                                  state="global.switch_render_mode_race")
+    ET.SubElement(switch_render, "exit", target=".exit")
+    freeroam = ET.SubElement(flow, "state", id="solo_power_lap_freeroam")
+    ET.SubElement(freeroam, "node", state="race_trigger_activation.prepare_for_free_roam")
+    radio = ET.SubElement(freeroam, "node", state="global.set_radio_mode_free_roam")
+    ET.SubElement(radio, "exit", target="solo_power_lap_freeroam_render_mode")
+    freeroam_render = ET.SubElement(flow, "state", id="solo_power_lap_freeroam_render_mode")
+    freeroam_switch = ET.SubElement(freeroam_render, "node", state="global.switch_render_mode_race")
+    ET.SubElement(freeroam_switch, "exit", target=".exit")
+    restore = ET.SubElement(flow, "state", id="solo_power_lap_restore_car")
+    ET.SubElement(restore, "node", state="global.wait_for_event",
+                  event="TrackLoaderCpsSoloPowerLapRaceReady")
+    ET.SubElement(restore, "node", state="global.wait_for_event", event="RaceQuit")
+    ET.SubElement(restore, "node", state="global.wait_for_event", event="StartDriving")
+    ET.SubElement(restore, "node", state="global.unload_player_car")
+    ET.SubElement(restore, "node", state="global.select_in_current_garage_car", clear_forced_pi="true")
+    ET.SubElement(restore, "node", state="global.load_player_car")
+    ET.SubElement(restore, "node", state="global.wait_for_loading_complete")
+
+    solo_race_group = ET.fromstring(ET.tostring(race_group))
+    solo_race_group.set("id", "trackloadercps_solo_power_lap")
+    solo_racer = solo_race_group.find("entity[@id='power_lap_race']")
+    solo_racer.set("id", "solo_power_lap_race")
+    target_flow = solo_racer.find("component[@id='race_activation_flow']/property[@id='TargetFlow']")
+    target_flow.set("value", "trackloadercps.solo_power_lap_root")
+    event_id = solo_racer.find("component[@id='career_race_options']/property[@id='EventRaceId']")
+    event_id.set("value", "90751")
+    watcher = ET.SubElement(solo_racer, "component", type="GameStateMachineComponent", id="restore_forced_car")
+    ET.SubElement(watcher, "property", id="TargetFlow", value="trackloadercps.solo_power_lap_restore_car")
+    ET.SubElement(watcher, "property", id="Autostart", value="true")
+    return solo_race_group
+
+
 def build(stock_database, installed_profiles):
     if TARGET.exists():
         raise FileExistsError(TARGET)
@@ -241,12 +307,7 @@ def build(stock_database, installed_profiles):
     ET.SubElement(solo_signup, "node", state="global.load_entity_group",
                   entity_group_file=Path(solo_entity_rel).stem, allow_replace_if_group_exists="true",
                   wait_for_state_machine_exit="false")
-    solo_race_group = ET.fromstring(ET.tostring(race_group))
-    solo_race_group.set("id", "trackloadercps_solo_power_lap")
-    solo_racer = solo_race_group.find("entity[@id='power_lap_race']")
-    solo_racer.set("id", "solo_power_lap_race")
-    solo_options = solo_racer.find("component[@id='career_race_options']/property[@id='EventRaceId']")
-    solo_options.set("value", "90751")
+    solo_race_group = add_solo_race_flow(flow, race_group)
     updates = ((flow_rel, flow_path, flow), (entity_rel, entity_path, race_group),
                (solo_entity_rel, solo_entity_path, solo_race_group),
                (static_rel, static_path, static_group))

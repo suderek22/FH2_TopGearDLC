@@ -21,17 +21,24 @@ Dunsfold; the original race remains scoped to 90750 plus 10075/5075.
 Synthetic native tests and SQL execution against a disposable stock database
 pass. There has been no in-game verification.
 
+The per-event activation-flow prototype now waits for race options, unloads
+and reloads the player car through the EventCars setup, then starts the native
+race group. A separate state machine waits for `RaceQuit` and `StartDriving`
+but only after the event flow broadcasts its race-ready signal, before
+reloading the current garage car. This avoids reacting to unrelated race exits
+when activation is cancelled. The custom flow also retains the stock render
+and radio transitions. These transitions have only been validated as
+generated XML, not in-game.
+
 **Known blocker; not playable:** the stock
 `race_flow.change_player_car_if_required` state exits immediately for
 mainland tracks. Only its Island branch checks the race mode and invokes the
 EventCars-backed car load. The custom Dunsfold track is mainland, so race 90751
-will not select the Huracan through the current registration. Stock IronMan
-examples use Island tracks. Solving this with the existing flow would require
-a shared `race_flow.xml` override that routes mainland events through the
-stock mode check; that would affect every mainland race flow, even though
-non-IronMan modes would still exit without changing cars. This global change
-has not been approved or tested. Do not install this partial runtime as a
-playable 0.7.8 test.
+will not select the Huracan through the stock path. The custom activation
+reload is an experiment to invoke the EventCars setup directly on this event;
+whether it works for an IronMan race on the mainland still needs an in-game
+test. Stock IronMan examples use Island tracks. Do not install this partial
+runtime as a playable 0.7.8 test.
 
 The parked Huracan spawn is also unimplemented. The native Bucket List loader
 uses its own challenge activation flow, so its slot/car handoff is not yet

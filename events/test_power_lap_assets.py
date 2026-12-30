@@ -8,6 +8,7 @@ import zipfile
 
 from build_power_lap_race_assets import build_intro_scene
 from build_power_lap_route import DIRECTION, SPAWN
+from stage_power_lap import add_solo_race_flow
 
 HERE = Path(__file__).parent
 FILES = HERE / "power-lap"
@@ -39,6 +40,69 @@ def canonical(node):
 
 
 class PowerLapAssets(unittest.TestCase):
+    def test_solo_flow_forces_car_only_for_its_event_and_restores_after_return(self):
+        flow = ET.Element("stateflow")
+        race_group = ET.fromstring("""
+            <entity_group id="trackloadercps_power_lap">
+              <entity id="power_lap_race">
+                <component id="race_activation_flow">
+                  <property id="TargetFlow" value="race_trigger_activation.root" />
+                </component>
+                <component id="career_race_options">
+                  <property id="EventRaceId" value="90750" />
+                </component>
+              </entity>
+            </entity_group>
+        """)
+
+        solo_group = add_solo_race_flow(flow, race_group)
+        states = {state.get("id"): state for state in flow.findall("state")}
+        solo_race = solo_group.find("entity[@id='solo_power_lap_race']")
+        self.assertEqual(
+            solo_race.find("component[@id='career_race_options']/property[@id='EventRaceId']").get("value"),
+            "90751")
+        self.assertEqual(
+            solo_race.find("component[@id='race_activation_flow']/property[@id='TargetFlow']").get("value"),
+            "trackloadercps.solo_power_lap_root")
+        self.assertEqual(
+            solo_race.find("component[@id='restore_forced_car']/property[@id='TargetFlow']").get("value"),
+            "trackloadercps.solo_power_lap_restore_car")
+
+        activation_states = [node.get("state") for node in states["solo_power_lap_activation"].findall("node")]
+        self.assertEqual(activation_states, [
+            "race_trigger_activation.load_cutscenes", "global.stop_car_gradual",
+            "in_game_ui.enter_keep_ai", "race_trigger_activation.set_radio_mode_race_activation",
+            "race_trigger_activation.offline_race_entry_flow"])
+        prepare_states = [node.get("state") for node in states["solo_power_lap_prepare"].findall("node")]
+        self.assertEqual(prepare_states, [
+            "race_trigger_activation.prepare_offline_race_activation", "global.unload_player_car",
+            "global.load_player_car", "global.wait_for_loading_complete",
+            "global.load_entity_group", "global.set_ready"])
+        self.assertEqual(
+            states["solo_power_lap_prepare"].find("node[@id='set_ready_flag']/exit").get("target"),
+            "solo_power_lap_enter_race")
+        self.assertEqual(
+            [node.get("state") for node in states["solo_power_lap_enter_race"].findall("node")],
+            ["global.broadcast_event", "global.enable_mixer_snapshot", "global.switch_render_mode_race"])
+        self.assertEqual(
+            [node.get("state") for node in states["solo_power_lap_freeroam"].findall("node")],
+            ["race_trigger_activation.prepare_for_free_roam", "global.set_radio_mode_free_roam"])
+        self.assertEqual(
+            states["solo_power_lap_freeroam"].find("node[@state='global.set_radio_mode_free_roam']/exit").get("target"),
+            "solo_power_lap_freeroam_render_mode")
+        self.assertEqual(
+            states["solo_power_lap_enter_race"].find("node[@state='global.broadcast_event']").get("event"),
+            "TrackLoaderCpsSoloPowerLapRaceReady")
+        restore_states = [node.get("state") for node in states["solo_power_lap_restore_car"].findall("node")]
+        self.assertEqual(restore_states, [
+            "global.wait_for_event", "global.wait_for_event", "global.wait_for_event", "global.unload_player_car",
+            "global.select_in_current_garage_car", "global.load_player_car",
+            "global.wait_for_loading_complete"])
+        self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[0].get("event"),
+                         "TrackLoaderCpsSoloPowerLapRaceReady")
+        self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[1].get("event"), "RaceQuit")
+        self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[2].get("event"), "StartDriving")
+
     def test_only_requested_gate_changes(self):
         baseline = locators(FILES / "staged-21-grid-map-restored/TopGear/media/mediaoverride/tracks/TopGearCPS/trackroutes/Route5075.nt")
         revised = locators(FILES / "Route5075.nt")
@@ -131,6 +195,24 @@ class PowerLapAssets(unittest.TestCase):
         self.assertEqual(solo_values["map_element", "Position"], "283.04,0.23,220.75")
         flow = ET.parse(STAGE / "visit/mediaoverride/stateflow/trackloadercps.xml").getroot()
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_signup"]'))
+        self.assertIsNotNone(flow.find('state[@id="solo_power_lap_activation"]'))
+        self.assertIsNotNone(flow.find('state[@id="solo_power_lap_restore_car"]'))
+        restore_nodes = [node.get("state") for node in
+                         flow.find('state[@id="solo_power_lap_restore_car"]').findall("node")]
+        self.assertEqual(restore_nodes, [
+            "global.wait_for_event", "global.wait_for_event", "global.wait_for_event",
+            "global.unload_player_car",
+            "global.select_in_current_garage_car", "global.load_player_car",
+            "global.wait_for_loading_complete"])
+        solo_race = ET.parse(
+            STAGE / "visit/mediaoverride/EntityModel/entities_trackloadercps_solo_power_lap.xml"
+        ).getroot().find("entity[@id='solo_power_lap_race']")
+        self.assertEqual(
+            solo_race.find("component[@id='race_activation_flow']/property[@id='TargetFlow']").get("value"),
+            "trackloadercps.solo_power_lap_root")
+        self.assertEqual(
+            solo_race.find("component[@id='restore_forced_car']/property[@id='TargetFlow']").get("value"),
+            "trackloadercps.solo_power_lap_restore_car")
         route_dir = STAGE / "media/mediaoverride/tracks/TopGearCPS/trackroutes"
         self.assertEqual((route_dir / "Route5076.nt").read_bytes(),
                          (route_dir / "Route5075.nt").read_bytes())
