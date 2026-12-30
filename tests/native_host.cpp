@@ -184,7 +184,8 @@ int wmain(int argc, wchar_t** argv) {
         printf("host: files=%u clears=%u\n", files, clears);
         if (catalogTest) {
             unsigned expected = static_cast<unsigned>(_wtoi(argv[4]));
-            assert(files == expected * 8);
+            unsigned filesPerPack = argc >= 6 ? static_cast<unsigned>(_wtoi(argv[5])) : 8;
+            assert(files == expected * filesPerPack);
             assert(sqlCalls >= expected);  // Early SQL may precede visit-media validation.
             assert(published.size() == files);
             assert(Call("status", "").find("reserved_tracks=" + std::to_string(expected)) != std::string::npos);
@@ -198,8 +199,8 @@ int wmain(int argc, wchar_t** argv) {
             }
             assert(Call("travel", "10000").find("error:") == 0);
             assert(Call("travel", "10001").find("error:") == 0);
-            if (argc == 6) {
-                HMODULE second = LoadLibraryW(argv[5]);
+            if (argc == 7) {
+                HMODULE second = LoadLibraryW(argv[6]);
                 assert(second);
                 auto secondInit = reinterpret_cast<Init>(GetProcAddress(second, "fh2mod_init"));
                 assert(secondInit && secondInit(&api) == 0);

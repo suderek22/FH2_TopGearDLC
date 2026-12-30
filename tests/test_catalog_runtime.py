@@ -35,7 +35,8 @@ class CatalogRuntimeTests(unittest.TestCase):
         self.addCleanup(self.target.close)
         self.addCleanup(self.source.close)
 
-    def pack(self, root_name, directory, track_id, media_name, namespace, position):
+    def pack(self, root_name, directory, track_id, media_name, namespace, position,
+             extra_visit_resources=()):
         pack = self.root / "fh2-mods" / root_name / directory
         media = pack / "media"
         media.mkdir(parents=True)
@@ -56,6 +57,17 @@ class CatalogRuntimeTests(unittest.TestCase):
         (media / "media.catalog").write_text(catalog, encoding="ascii", newline="")
         visit = pack / "visit"
         report = build_visit(self.native.stateflow, self.native.entitymodel, visit, media_name, namespace)
+        for relative in extra_visit_resources:
+            path = visit / "mediaoverride" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = b"<entity_group />"
+            path.write_bytes(payload)
+            report["files"].append({
+                "path": str(Path("mediaoverride") / relative),
+                "media_path": relative,
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "bytes": len(payload),
+            })
         write_visit_catalog(visit, report, media_name)
         sql, _, _, _ = registration(self.target, self.source, track_id, track_id, media_name, experimental=True)
         (pack / "registration.sql").write_text(sql, encoding="utf-8", newline="")
@@ -75,8 +87,9 @@ class CatalogRuntimeTests(unittest.TestCase):
             ini.write(stream)
         return pack
 
-    def run_host(self, expected, second_dll=None):
-        command = [str(HOST), str(self.dll), str(self.root), "catalog", str(expected)]
+    def run_host(self, expected, second_dll=None, files_per_pack=8):
+        command = [str(HOST), str(self.dll), str(self.root), "catalog",
+                   str(expected), str(files_per_pack)]
         if second_dll:
             command.append(str(second_dll))
         result = subprocess.run(command,
@@ -84,6 +97,15 @@ class CatalogRuntimeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Catalog host passed", result.stdout)
         return result.stdout
+
+    def test_solo_power_lap_visit_entity_is_accepted(self):
+        self.pack(
+            "TrackPacks", "TopGear", 10000, "TopGearCPS", "trackloadercps", "1,2,3",
+            extra_visit_resources=(
+                "EntityModel\\entities_trackloadercps_native_race.xml",
+                "EntityModel\\entities_trackloadercps_solo_power_lap.xml",
+            ))
+        self.run_host(1, files_per_pack=10)
 
     def test_custom_and_legacy_packs_publish_independent_resources(self):
         first = self.pack("TrackPacks", "TopGear", 10000, "TopGearCPS", "trackloadercps", "1,2,3")

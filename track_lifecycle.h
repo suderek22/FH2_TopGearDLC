@@ -16,7 +16,7 @@ struct Names {
     bool Contains(const std::string& path) const {
         return path == FlowPath() || path == EntityPath("enter") || path == EntityPath("return") ||
             path == EntityPath("static_route") || path == EntityPath("mainland") ||
-            path == EntityPath("native_race");
+            path == EntityPath("native_race") || path == EntityPath("solo_power_lap");
     }
 };
 }

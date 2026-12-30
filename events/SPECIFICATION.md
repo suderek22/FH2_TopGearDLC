@@ -43,21 +43,30 @@ reacting to unrelated race exits when activation is cancelled. The custom
 flow also retains the stock render and radio transitions. These transitions
 have only been validated as generated XML, not in-game.
 
-**Known blocker; not playable:** the stock
+**Runtime preflight issue fixed; in-game test pending:** the stock
 `race_flow.change_player_car_if_required` state exits immediately for
 mainland tracks. Only its Island branch checks the race mode and invokes the
 EventCars-backed car load. The custom Dunsfold track is mainland, so race 90751
 will not select the Huracan through the stock path. The custom activation
 reload is an experiment to invoke the EventCars setup directly on this event;
 whether it works for an IronMan race on the mainland still needs an in-game
-test. Stock IronMan examples use Island tracks. Do not install this partial
-runtime as a playable 0.7.8 test.
+test. Stock IronMan examples use Island tracks.
 
-The event is not a playable test yet. The native launch hook substitutes the
-event signup flow for the slot's shared Bucket List target, but the engine's
-acceptance of that substituted flow and the slot's repeat-activation behavior
-have not been verified in game. Forced-car selection/restoration and safe
-finish, quit, retry, and failed-activation behavior also remain unverified.
+The first 0.7.8 candidate displayed no custom tracks because runtime
+preflight rejected its visit catalog: generated paths used forward slashes,
+the runtime allowed at most six visit resources, and the solo event entity was
+not in the lifecycle allowlist. Those checks now normalize generated paths to
+backslashes, accept five through seven visit resources, and allow the
+`solo_power_lap` entity. Synthetic catalog tests pass for both DLL variants,
+including the seven-resource event catalog. This resolves the observed
+catalog-publication blocker, but does not validate gameplay.
+
+The corrected candidate is ready for user-led in-game verification. The native
+launch hook substitutes the event signup flow for the slot's shared Bucket
+List target, but the engine's acceptance of that substituted flow and the
+slot's repeat-activation behavior have not been verified in game. Forced-car
+selection/restoration and safe finish, quit, retry, and failed-activation
+behavior also remain unverified.
 
 ## Current 0.7.5-rc5 candidate
 

@@ -128,6 +128,14 @@ def record_media_file(report, relative, destination, logical):
     )
 
 
+def render_visit_catalog(visit_report):
+    records = []
+    for row in visit_report["files"]:
+        media_path = row["media_path"].replace("/", "\\")
+        records.append(f'{row["sha256"]}\t{row["bytes"]}\t{media_path}\n')
+    return ("TLCPS-VISIT-1\tTopGearCPS\n" + "".join(records)).encode("ascii")
+
+
 def resolve_override_source(source, source_package):
     if source.is_file():
         return source
@@ -303,14 +311,12 @@ def build(stock_database, installed_profiles, source_package=SOURCE, output=TARG
         row = next((row for row in visit_report["files"]
                     if Path(row["media_path"]) == Path(relative)), None)
         if row is None:
-            row = {"path": str(Path("mediaoverride") / relative), "media_path": relative}
+            row = {"path": str(Path("mediaoverride") / relative),
+                   "media_path": relative.replace("/", "\\")}
             visit_report["files"].append(row)
         row.update(sha256=digest(path), bytes=path.stat().st_size)
     visit_catalog = visit / "media.catalog"
-    atomic_write(visit_catalog, ("TLCPS-VISIT-1\tTopGearCPS\n" + "".join(
-        f'{row["sha256"]}\t{row["bytes"]}\t{row["media_path"]}\n'
-        for row in visit_report["files"]
-    )).encode("ascii"))
+    atomic_write(visit_catalog, render_visit_catalog(visit_report))
     visit_report["catalog_sha256"] = digest(visit_catalog)
     atomic_write(visit / "visit.json", (json.dumps(visit_report, indent=2) + "\n").encode())
     sql_path = output / "registration.sql"

@@ -50,6 +50,10 @@ static void Resolve(void* groupDefinition, void* value) {
 static void Free(void* memory) { ++frees; free(memory); }
 
 int main() {
+    TrackLifecycle::Names solo{"trackloadercps"};
+    assert(solo.Contains(solo.EntityPath("solo_power_lap")));
+    assert(!solo.Contains(solo.EntityPath("solo_power_lap_extra")));
+
     TrackFlow::Registry registry;
     std::string error;
     void* group = machine;

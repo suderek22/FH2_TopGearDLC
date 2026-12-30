@@ -237,8 +237,8 @@ public:
             }
             candidate.push_back({name, std::move(file), digest});
         }
-        if (candidate.empty() || (visit && candidate.size() != 5 && candidate.size() != 6)) {
-            error = visit ? "native visit catalog must contain five or six custom resources" : "empty media catalog";
+        if (candidate.empty() || (visit && (candidate.size() < 5 || candidate.size() > 7))) {
+            error = visit ? "native visit catalog must contain five to seven custom resources" : "empty media catalog";
             return false;
         }
         if (visit) {

@@ -9,7 +9,7 @@ import zipfile
 
 from build_power_lap_race_assets import build_intro_scene
 from build_power_lap_route import DIRECTION, SPAWN
-from stage_power_lap import add_solo_race_flow
+from stage_power_lap import add_solo_race_flow, render_visit_catalog
 
 HERE = Path(__file__).parent
 FILES = HERE / "power-lap"
@@ -41,6 +41,16 @@ def canonical(node):
 
 
 class PowerLapAssets(unittest.TestCase):
+    def test_visit_catalog_uses_native_entity_path_separators(self):
+        catalog = render_visit_catalog({"files": [{
+            "sha256": "0" * 64,
+            "bytes": 1081,
+            "media_path": "EntityModel/entities_trackloadercps_solo_power_lap.xml",
+        }]})
+        self.assertIn(
+            b"1081\tEntityModel\\entities_trackloadercps_solo_power_lap.xml\n",
+            catalog)
+
     def test_solo_activation_flow_is_event_scoped_and_restores_after_return(self):
         flow = ET.Element("stateflow")
         race_group = ET.fromstring("""
