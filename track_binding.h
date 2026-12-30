@@ -644,8 +644,21 @@ public:
             launched = true;
         }
         const char* launchFlow = flow;
-        if (!visit && TrackBucketList::IsBucketListActivationFlow(flow))
-            launchFlow = TrackBucketList::RedirectDunsfoldActivation(flow, OnDunsfold());
+        if (!visit && TrackBucketList::IsBucketListActivationFlow(flow)) {
+            TrackLive::MapState map;
+            std::string mapError;
+            if (!TrackLive::CaptureMap(base, map, mapError)) {
+                std::string message = "error: Top Gear: cannot identify map for Bucket List activation";
+                if (!mapError.empty()) message += ": " + mapError;
+                api->log(mod, message.c_str());
+            } else if (!map.Settled() && (map.current == 10000 || map.target == 10000)) {
+                api->log(mod, "error: Top Gear: canceled Bucket List activation during Dunsfold transition");
+                return false;
+            } else {
+                launchFlow = TrackBucketList::RedirectDunsfoldActivation(
+                    flow, map.Settled() && map.current == 10000);
+            }
+        }
         Execution scope(visit && !visit->failed ? visit : nullptr, component);
         bool result = originalLaunch(component, launchFlow);
         if (launchFlow != flow)
