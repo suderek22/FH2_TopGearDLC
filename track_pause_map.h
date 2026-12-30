@@ -186,7 +186,7 @@ inline State& Get() {
 }
 inline bool Kept(const char* type) {
     return !strncmp(type, "vehicle", 7) || !strcmp(type, "route") || !strcmp(type, "group_route") ||
-        !strcmp(type, "track");
+        !strcmp(type, "track") || !strcmp(type, "bucket_list_slot");
 }
 inline bool FilterHook(void* self, void* element) {
     State& state = Get();

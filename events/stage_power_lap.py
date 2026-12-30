@@ -13,6 +13,8 @@ from build_prop_test import atomic_write, digest
 
 HERE = Path(__file__).parent
 FILES = HERE / "power-lap"
+SOLO_SQL = HERE / "solo_power_lap.sql"
+SOLO_TRIGGER = HERE / "solo_signup.tz"
 SOURCE = PROJECT / "test-0.7.5-rc1-runway-paint/fh2-mods/CustomTracks/TopGear"
 TARGET = FILES / "staged-0.7.5/TopGear"
 GLOBAL_MEDIA_OVERRIDES = (
@@ -22,9 +24,17 @@ GLOBAL_MEDIA_OVERRIDES = (
      FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Complete_01.xml"),
     ("Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml",
      FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PreRace_Intro_Complete.xml"),
+    ("Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Championship_01.xml",
+     FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Championship_01.xml"),
+    ("Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Complete_01.xml",
+     FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PostRace_Rewards_Complete_01.xml"),
+    ("Cinematics\\Global\\RouteSpecific\\5076\\PreRace_Intro_Complete.xml",
+     FILES / "staged-rc5/mediaoverride/Cinematics/Global/RouteSpecific/5075/PreRace_Intro_Complete.xml"),
     ("EntityModel\\entities_trackloadercps_postrace.xml",
      FILES / "runtime-test/mediaoverride/EntityModel/entities_trackloadercps_postrace.xml"),
     ("OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt",
+     FILES / "staged-rc5/mediaoverride/OpenWorld/TopGearCPS/AITracks/Route5075.owt"),
+    ("OpenWorld\\TopGearCPS\\AITracks\\Route5076.owt",
      FILES / "staged-rc5/mediaoverride/OpenWorld/TopGearCPS/AITracks/Route5075.owt"),
 )
 
@@ -46,7 +56,8 @@ def build(stock_database, installed_profiles):
     )
     base_sql = "\n".join(line for line in legacy_sql.splitlines()
                          if not line.lstrip().startswith(legacy_race_lines))
-    sql = (base_sql + "\n" + (FILES / "registration.sql").read_text(encoding="utf-8")).encode()
+    sql = (base_sql + "\n" + (FILES / "registration.sql").read_text(encoding="utf-8") +
+           "\n" + SOLO_SQL.read_text(encoding="utf-8")).encode()
     with sqlite3.connect(stock_database.resolve().as_uri() + "?mode=ro", uri=True) as stock:
         with sqlite3.connect(":memory:") as test:
             stock.backup(test)
@@ -62,6 +73,18 @@ def build(stock_database, installed_profiles):
                 "JOIN Data_Car ON Data_Car.Id = AnthemEventParticipants.CarId "
                 "WHERE AnthemEventId = 90750"
             ).fetchall() == [("_&2149449726", 1490)]
+            assert test.execute(
+                "SELECT NumberOfAIDrivers, NumLaps, RaceModeId, TrackId, Route, MediaTrack "
+                "FROM AnthemEventRaces JOIN Tracks ON Tracks.id = TrackId "
+                "WHERE AnthemEventRaceId = 90751"
+            ).fetchone() == (0, 1, 36, 10076, 5076, 10000)
+            fixed_car = test.execute(
+                "SELECT * FROM EventCars WHERE AnthemEventId = 90751"
+            ).fetchone()
+            assert fixed_car[1:4] == (2164, 0, 0) and all(part == -1 for part in fixed_car[4:])
+            assert test.execute(
+                "SELECT COUNT(*) FROM AnthemEventParticipants WHERE AnthemEventId = 90751"
+            ).fetchone() == (0,)
             for table in ("Events", "Races"):
                 query = f"SELECT * FROM {table} WHERE Id = 900000"
                 assert test.execute(query).fetchall() == stock.execute(query).fetchall()
@@ -71,7 +94,9 @@ def build(stock_database, installed_profiles):
     trigger_rel = "triggerzones/tz_race_activations/power_lap.tz"
     for relative, source in (
         ("trackroutes/Route5075.nt", FILES / "Route5075.nt"),
+        ("trackroutes/Route5076.nt", FILES / "Route5075.nt"),
         (trigger_rel, FILES / "signup.tz"),
+        ("triggerzones/tz_race_activations/solo_power_lap.tz", SOLO_TRIGGER),
     ):
         path = Path(report["override_relative_path"]) / relative
         destination = target_media / path
@@ -105,9 +130,13 @@ def build(stock_database, installed_profiles):
     enter = flow.find('state[@id="enter"]')
     loader = next(node for node in enter.findall("node")
                   if node.get("entity_group_file", "").endswith("_native_race"))
-    enter.insert(list(enter).index(loader), ET.Element(
-        "node", state="free_roam_start.load_placeholder_trigger_zone",
-        file_name="game:\\media\\tracks\\TopGearCPS\\" + trigger_rel.replace("/", "\\")))
+    trigger_nodes = []
+    for path in (trigger_rel, "triggerzones/tz_race_activations/solo_power_lap.tz"):
+        node = ET.Element(
+            "node", state="free_roam_start.load_placeholder_trigger_zone",
+            file_name="game:\\media\\tracks\\TopGearCPS\\" + path.replace("/", "\\"))
+        enter.insert(list(enter).index(loader), node)
+        trigger_nodes.append(node)
     entity_rel = f'EntityModel/entities_{visit_report["lifecycle_namespace"]}_native_race.xml'
     entity_path = visit / "mediaoverride" / entity_rel
     entities = ET.parse(entity_path).getroot()
@@ -141,6 +170,24 @@ def build(stock_database, installed_profiles):
             prop = ET.SubElement(sign, "property", component=component, id=key)
         prop.set("value", value)
     entities.append(sign)
+    solo_sign = ET.fromstring(ET.tostring(sign))
+    solo_sign.set("id", "top_gear_solo_power_lap_sign")
+    solo_properties = {
+        ("activation_trigger", "TriggerZoneName"): "race_trigger_zone_rt5076",
+        ("activation_state_machine", "TargetFlow"): "trackloadercps.solo_power_lap_signup",
+        ("prompt", "TriggerPos"): "283.04,0.23,220.75",
+        ("activation_position", "Position"): "283.04,0.23,220.75",
+        ("map_element", "FilterType"): "bucket_list_slot",
+        ("map_element", "Position"): "283.04,0.23,220.75",
+        ("fast_travel_locator", "FallbackPosition"): "283.04,0.23,220.75",
+        ("hud_ar_ui", "Transform"): "1,0,0,0, 0,1,0,0, 0,0,1,0, 283.04,0.23,220.75,1",
+    }
+    for (component, key), value in solo_properties.items():
+        prop = solo_sign.find(f"property[@component='{component}'][@id='{key}']")
+        if prop is None:
+            prop = ET.SubElement(solo_sign, "property", component=component, id=key)
+        prop.set("value", value)
+    entities.append(solo_sign)
     # Keep the settled free-roam group visible. Load the race options only on input.
     static_rel = entity_rel.replace("_native_race.xml", "_static_route.xml")
     static_path = visit / "mediaoverride" / static_rel
@@ -164,9 +211,9 @@ def build(stock_database, installed_profiles):
     static_loader = next(node for node in enter.findall("node")
                          if node.get("entity_group_file", "").endswith("_static_route"))
     enter.remove(loader)
-    trigger_loader = enter.find('node[@state="free_roam_start.load_placeholder_trigger_zone"]')
-    enter.remove(trigger_loader)
-    enter.insert(list(enter).index(static_loader), trigger_loader)
+    for node in trigger_nodes:
+        enter.remove(node)
+        enter.insert(list(enter).index(static_loader), node)
 
     signup = ET.SubElement(flow, "state", id="power_lap_signup")
     ET.SubElement(signup, "node", state="global.ai_spawning_disable_and_wait")
@@ -187,13 +234,30 @@ def build(stock_database, installed_profiles):
     ):
         cutscene = ET.SubElement(racer, "component", type="CutsceneComponent", id=component_id)
         ET.SubElement(cutscene, "property", id="FileName", value=filename)
+    solo_signup = ET.SubElement(flow, "state", id="solo_power_lap_signup")
+    ET.SubElement(solo_signup, "node", state="global.ai_spawning_disable_and_wait")
+    solo_entity_rel = "EntityModel/entities_trackloadercps_solo_power_lap.xml"
+    solo_entity_path = visit / "mediaoverride" / solo_entity_rel
+    ET.SubElement(solo_signup, "node", state="global.load_entity_group",
+                  entity_group_file=Path(solo_entity_rel).stem, allow_replace_if_group_exists="true",
+                  wait_for_state_machine_exit="false")
+    solo_race_group = ET.fromstring(ET.tostring(race_group))
+    solo_race_group.set("id", "trackloadercps_solo_power_lap")
+    solo_racer = solo_race_group.find("entity[@id='power_lap_race']")
+    solo_racer.set("id", "solo_power_lap_race")
+    solo_options = solo_racer.find("component[@id='career_race_options']/property[@id='EventRaceId']")
+    solo_options.set("value", "90751")
     updates = ((flow_rel, flow_path, flow), (entity_rel, entity_path, race_group),
+               (solo_entity_rel, solo_entity_path, solo_race_group),
                (static_rel, static_path, static_group))
     for relative, path, tree in updates:
         ET.indent(tree, space="  ")
         atomic_write(path, ET.tostring(tree, encoding="utf-8", xml_declaration=True))
-        row = next(row for row in visit_report["files"]
-                   if Path(row["media_path"]) == Path(relative))
+        row = next((row for row in visit_report["files"]
+                    if Path(row["media_path"]) == Path(relative)), None)
+        if row is None:
+            row = {"path": str(Path("mediaoverride") / relative), "media_path": relative}
+            visit_report["files"].append(row)
         row.update(sha256=digest(path), bytes=path.stat().st_size)
     visit_catalog = visit / "media.catalog"
     atomic_write(visit_catalog, ("TLCPS-VISIT-1\tTopGearCPS\n" + "".join(

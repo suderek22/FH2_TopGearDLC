@@ -12,25 +12,22 @@ The requested second event uses the existing 5075 start and checkpoints, with
 a parked Lamborghini Huracan at approximately X 283.04, Y 0.23, Z 220.75 as
 its activation. It must not change the existing Stig race.
 
-The runtime reserves race ID 90751 and applies a one-car, zero-opponent grid
-only when that race is prepared on the settled Dunsfold world with track 10075
-and route 5075. This is covered by synthetic tests, not an in-game test.
-The stock database identifies the 2014 Huracan as car 2164.
+The new registration uses race 90751, TrackId 10076, and a copy of route 5075
+as route 5076. It requests one lap, zero AI, and the 2014 Huracan (car 2164)
+through the stock IronMan EventCars path. Its separate trigger and
+Bucket-List-style map marker use the requested coordinates. The native grid
+override is scoped to race 90751 plus track 10076/route 5076 on settled
+Dunsfold; the original race remains scoped to 90750 plus 10075/5075.
+Synthetic native tests and SQL execution against a disposable stock database
+pass. There has been no in-game verification.
 
-**Not playable yet:** registration, parked-car spawning, activation, fixed-car
-loading and restoration, and the Bucket List map icon are not implemented.
-The native Bucket List loads its own challenge flow, not a checkpoint race;
-its car handoff must be resolved before connecting it to the race. Its stock
-slot template includes `BucketListCarComponent`, while its loader refers to
-the mainland and island Bucket List trigger directories. The existing track
-package contains experimental challenge 77 and slot 63 data, but the current
-static route does not load the stock Bucket List slot group.
-
-Stock `race_flow.change_player_car_if_required` unloads and reloads the player
-car only on the offline Island ironman path, not an ordinary lap race. Merely
-adding an EventCars row would therefore not establish a fixed-car lap race.
-The eventual event also needs a verified return to the original garage car on
-finish, quit, retry and failed activation.
+**Not playable yet:** the parked Huracan has not been spawned in free roam,
+and the forced-car IronMan path on this custom circuit has not been verified.
+Stock examples show EventCars rows on IronMan races; that is the supported
+fixed-car route being tested, not proof it will work on Dunsfold. The native
+Bucket List loader uses its own challenge activation flow, so its slot/car
+handoff is not connected to this race. The event also needs verified car
+restoration and safe finish, quit, retry, and failed-activation behavior.
 Do not install this partial runtime as a playable 0.7.8 test.
 
 ## Current 0.7.5-rc5 candidate

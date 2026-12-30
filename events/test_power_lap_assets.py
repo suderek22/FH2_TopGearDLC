@@ -16,8 +16,12 @@ ARCHIVE = Path(r"F:\fh2port-azimuth1.0\Anthem_1.0.0.64_x64__8wekyb3d8bbwe\Mount\
 GLOBAL_MEDIA_PATHS = {
     "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Complete_01.xml",
     "Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml",
+    "Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Championship_01.xml",
+    "Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Complete_01.xml",
+    "Cinematics\\Global\\RouteSpecific\\5076\\PreRace_Intro_Complete.xml",
     "EntityModel\\entities_trackloadercps_postrace.xml",
     "OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt",
+    "OpenWorld\\TopGearCPS\\AITracks\\Route5076.owt",
 }
 
 
@@ -116,6 +120,20 @@ class PowerLapAssets(unittest.TestCase):
         self.assertTrue(values["prompt", "IconPath"].endswith("/campaign_event_circuit.png"))
         self.assertEqual(values["activation_state_machine", "TargetFlow"], "trackloadercps.power_lap_signup")
         self.assertEqual(values["prompt", "SpawnTriggerZone"], "true")
+        solo = static.find("entity[@id='top_gear_solo_power_lap_sign']")
+        self.assertIsNotNone(solo)
+        solo_values = {(p.get("component"), p.get("id")): p.get("value")
+                       for p in solo.findall("property")}
+        self.assertEqual(solo_values["activation_trigger", "TriggerZoneName"], "race_trigger_zone_rt5076")
+        self.assertEqual(solo_values["activation_state_machine", "TargetFlow"],
+                         "trackloadercps.solo_power_lap_signup")
+        self.assertEqual(solo_values["map_element", "FilterType"], "bucket_list_slot")
+        self.assertEqual(solo_values["map_element", "Position"], "283.04,0.23,220.75")
+        flow = ET.parse(STAGE / "visit/mediaoverride/stateflow/trackloadercps.xml").getroot()
+        self.assertIsNotNone(flow.find('state[@id="solo_power_lap_signup"]'))
+        route_dir = STAGE / "media/mediaoverride/tracks/TopGearCPS/trackroutes"
+        self.assertEqual((route_dir / "Route5076.nt").read_bytes(),
+                         (route_dir / "Route5075.nt").read_bytes())
 
     def test_generated_catalogs_match_payloads(self):
         for folder, report_name in (("media", "media.json"), ("visit", "visit.json")):

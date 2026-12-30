@@ -100,8 +100,12 @@ inline bool MediaPath(const std::string& name, const std::string& media) {
             "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Championship_01.xml",
             "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Complete_01.xml",
             "Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml",
+            "Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Championship_01.xml",
+            "Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Complete_01.xml",
+            "Cinematics\\Global\\RouteSpecific\\5076\\PreRace_Intro_Complete.xml",
             "EntityModel\\entities_trackloadercps_postrace.xml",
-            "OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt"
+            "OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt",
+            "OpenWorld\\TopGearCPS\\AITracks\\Route5076.owt"
         };
         for (const char* path : globalOverrides)
             permitted = permitted || name == path;

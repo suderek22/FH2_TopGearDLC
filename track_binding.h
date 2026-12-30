@@ -20,6 +20,8 @@ constexpr uintptr_t SwapBegin = 0x93cfd0;
 constexpr uintptr_t MachineVtable = 0x2c98cf0;
 constexpr uintptr_t GroupParse = 0x50a2e0;
 constexpr int SoloPowerLapRaceId = 90751;
+constexpr int SoloPowerLapTrackId = 10076;
+constexpr int SoloPowerLapRouteId = 5076;
 
 struct Visit {
     TrackLifecycle::Names lifecycle;
@@ -433,12 +435,12 @@ public:
         else
             api->log(mod, "error: Power Lap: intro title hook registration failed");
     }
-    bool PowerLapOptions(void* options) const {
+    bool PowerLapOptions(void* options, int expectedTrack, int expectedRoute) const {
         int track = 0, route = 0;
         const auto address = reinterpret_cast<uintptr_t>(options);
         return options && Read(address + 0x128, &track, sizeof track) &&
             Read(address + 0x148, &route, sizeof route) &&
-            track == 10075 && route == 5075 && OnDunsfold();
+            track == expectedTrack && route == expectedRoute && OnDunsfold();
     }
     bool ApplyPowerLapCounts(void* options, unsigned char opponents = 1) {
         using SetCount = void(*)(void*, unsigned char);
@@ -469,7 +471,8 @@ public:
             setMaximum[i](reinterpret_cast<void*>(address + 0x360 + i * 0x700), total);
         return true;
     }
-    void LogPowerLapCounts(void* options, const char* phase, unsigned char expectedOpponents = 1) const {
+    void LogPowerLapCounts(void* options, const char* phase, unsigned char expectedOpponents,
+                           int trackId, int routeId) const {
         unsigned char total = 0, opponents = 0, cached = 0, buckets = 0;
         const auto address = reinterpret_cast<uintptr_t>(options);
         if (!Read(address + 0x228, &total, sizeof total) ||
@@ -482,7 +485,8 @@ public:
         const std::string message = std::string(total == expectedOpponents + 1 &&
             opponents == expectedOpponents && cached <= expectedOpponents &&
             buckets == 1 ? "Power Lap: " : "error: Power Lap: ") + phase +
-            " track=10075 route=5075 total=" + std::to_string(total) +
+            " track=" + std::to_string(trackId) + " route=" + std::to_string(routeId) +
+            " total=" + std::to_string(total) +
             " Drivatars=" + std::to_string(opponents) + " cached=" + std::to_string(cached) +
             " buckets=" + std::to_string(buckets);
         api->log(mod, message.c_str());
@@ -492,10 +496,13 @@ public:
         int raceId = 0;
         const bool powerLap = component &&
             Read(reinterpret_cast<uintptr_t>(component) + 0xb0, &raceId, sizeof raceId) &&
-            raceId == 90750 && runtime->PowerLapOptions(options);
-        const bool soloPowerLap = raceId == SoloPowerLapRaceId && runtime->PowerLapOptions(options);
+            raceId == 90750 && runtime->PowerLapOptions(options, 10075, 5075);
+        const bool soloPowerLap = raceId == SoloPowerLapRaceId &&
+            runtime->PowerLapOptions(options, SoloPowerLapTrackId, SoloPowerLapRouteId);
         const bool supportedRace = powerLap || soloPowerLap;
         const unsigned char expectedOpponents = soloPowerLap ? 0 : 1;
+        const int trackId = soloPowerLap ? SoloPowerLapTrackId : 10075;
+        const int routeId = soloPowerLap ? SoloPowerLapRouteId : 5075;
         runtime->powerLapTitle.store(powerLap);
 #ifdef TRACKLOADER_PLAYER_PROBE
         if (supportedRace) TrackRaceProbe::BeginSetup();
@@ -515,10 +522,12 @@ public:
             }
         }
         if (supportedRace && runtime->ApplyPowerLapCounts(options, expectedOpponents))
-            runtime->LogPowerLapCounts(options, "before AI preparation", expectedOpponents);
+            runtime->LogPowerLapCounts(options, "before AI preparation", expectedOpponents,
+                                       trackId, routeId);
         runtime->originalPowerLapOptions(component, event, options);
         if (supportedRace) {
-            runtime->LogPowerLapCounts(options, "after AI preparation", expectedOpponents);
+            runtime->LogPowerLapCounts(options, "after AI preparation", expectedOpponents,
+                                       trackId, routeId);
             uintptr_t begin = 0, end = 0;
             const auto owner = reinterpret_cast<uintptr_t>(component);
             if (Read(owner + 0x1e0, &begin, sizeof begin) &&

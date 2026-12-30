@@ -117,14 +117,19 @@ static void TestGlobalMediaPaths() {
         "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Championship_01.xml",
         "Cinematics\\Global\\RouteSpecific\\5075\\PostRace_Rewards_Complete_01.xml",
         "Cinematics\\Global\\RouteSpecific\\5075\\PreRace_Intro_Complete.xml",
+        "Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Championship_01.xml",
+        "Cinematics\\Global\\RouteSpecific\\5076\\PostRace_Rewards_Complete_01.xml",
+        "Cinematics\\Global\\RouteSpecific\\5076\\PreRace_Intro_Complete.xml",
         "EntityModel\\entities_trackloadercps_postrace.xml",
-        "OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt"
+        "OpenWorld\\TopGearCPS\\AITracks\\Route5075.owt",
+        "OpenWorld\\TopGearCPS\\AITracks\\Route5076.owt"
     };
     for (const char* path : paths)
         assert(TrackMedia::MediaPath(path, "TopGearCPS"));
     assert(TrackMedia::MediaPath("tracks\\TopGearCPS\\ribbon_00\\AI.zip", "TopGearCPS"));
     assert(!TrackMedia::MediaPath("OpenWorld\\OtherTrack\\AITracks\\Route5075.owt", "TopGearCPS"));
-    assert(!TrackMedia::MediaPath("Cinematics\\Global\\RouteSpecific\\5076\\PreRace_Intro_Complete.xml",
+    assert(!TrackMedia::MediaPath("OpenWorld\\TopGearCPS\\AITracks\\Route5077.owt", "TopGearCPS"));
+    assert(!TrackMedia::MediaPath("Cinematics\\Global\\RouteSpecific\\5077\\PreRace_Intro_Complete.xml",
                                   "TopGearCPS"));
     assert(!TrackMedia::MediaPath(paths[0], "OtherTrack"));
     wchar_t temp[MAX_PATH], unique[MAX_PATH];
@@ -289,11 +294,11 @@ int main() {
     };
     ShowTitle();
     assert(assignedTitle == reinterpret_cast<void*>(5) && titleLookups == 0);
-    auto Reset = [&](unsigned char buckets, unsigned char cached) {
+    auto Reset = [&](unsigned char buckets, unsigned char cached,
+                     int trackId = 10075, int routeId = 5075) {
         std::fill(options.begin(), options.end(), 0);
-        int track = 10075, route = 5075;
-        memcpy(options.data() + 0x128, &track, sizeof track);
-        memcpy(options.data() + 0x148, &route, sizeof route);
+        memcpy(options.data() + 0x128, &trackId, sizeof trackId);
+        memcpy(options.data() + 0x148, &routeId, sizeof routeId);
         options[0x228] = 12;
         options[0x248] = 11;
         options[0x4770] = cached;
@@ -345,18 +350,18 @@ int main() {
     memcpy(component + 0xb0, &raceId, sizeof raceId);
     expectedOpponents = 0;
     for (unsigned char cached : {0, 1, 11}) {
-        Reset(1, cached);
+        Reset(1, cached, TrackBinding::SoloPowerLapTrackId, TrackBinding::SoloPowerLapRouteId);
         Run();
         assert(options[0x228] == 1 && options[0x248] == 0 && options[0x268] == 1);
         assert(options[0x4770] == 0 && options[0x378] == 1);
         assert(LastMessage("after AI preparation").find(
-            "Power Lap: after AI preparation track=10075 route=5075 total=1 Drivatars=0") == 0);
+            "Power Lap: after AI preparation track=10076 route=5076 total=1 Drivatars=0") == 0);
         assert(LastMessage("career AI participants created=") == "Power Lap: career AI participants created=0");
     }
-    Reset(8, 11);
+    Reset(8, 11, TrackBinding::SoloPowerLapTrackId, TrackBinding::SoloPowerLapRouteId);
     Run();
     for (unsigned i = 0; i < 8; ++i) assert(options[0x378 + i * 0x700] == 1);
-    Reset(1, 11);
+    Reset(1, 11, TrackBinding::SoloPowerLapTrackId, TrackBinding::SoloPowerLapRouteId);
     changeNativeCount = true;
     Run();
     assert(LastMessage("after AI preparation").find("error: Power Lap: after AI preparation") == 0);
@@ -370,8 +375,12 @@ int main() {
     // Other routes/worlds and in-progress world swaps must pass through unchanged.
     for (int selectedRace : {90750, TrackBinding::SoloPowerLapRaceId}) {
         memcpy(component + 0xb0, &selectedRace, sizeof selectedRace);
+        const int selectedTrack = selectedRace == TrackBinding::SoloPowerLapRaceId ?
+            TrackBinding::SoloPowerLapTrackId : 10075;
+        const int selectedRoute = selectedRace == TrackBinding::SoloPowerLapRaceId ?
+            TrackBinding::SoloPowerLapRouteId : 5075;
         for (unsigned mode = 0; mode < 5; ++mode) {
-            Reset(1, 11);
+            Reset(1, 11, selectedTrack, selectedRoute);
             if (mode == 0) options[0x128] ^= 1;
             if (mode == 1) options[0x148] ^= 1;
             if (mode == 2) manager[8] ^= 1;
@@ -392,8 +401,12 @@ int main() {
     memcpy(component + 0xb0, &raceId, sizeof raceId);
     for (int selectedRace : {90750, TrackBinding::SoloPowerLapRaceId}) {
         memcpy(component + 0xb0, &selectedRace, sizeof selectedRace);
+        const int selectedTrack = selectedRace == TrackBinding::SoloPowerLapRaceId ?
+            TrackBinding::SoloPowerLapTrackId : 10075;
+        const int selectedRoute = selectedRace == TrackBinding::SoloPowerLapRaceId ?
+            TrackBinding::SoloPowerLapRouteId : 5075;
         for (unsigned char buckets : {0, 9}) {
-            Reset(buckets, 11);
+            Reset(buckets, 11, selectedTrack, selectedRoute);
             const auto before = options;
             Run();
             assert(options == before);
