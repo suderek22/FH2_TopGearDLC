@@ -22,6 +22,11 @@ This replaces the experimental separate trigger and marker. The native grid
 override remains scoped to race 90751 plus track 10076/route 5076; the
 original race remains scoped to 90750 plus 10075/5075.
 
+`stage_power_lap.py` accepts a complete Top Gear package through
+`--source-package` and an isolated destination through `--output`; its
+`--map-profiles` and `--stock-database` inputs remain required. This supports
+staging from the unchanged 0.7.6 map assets without installing over the game.
+
 The redirect is gated by the native `bucket_list_activation.root` flow and
 settled Dunsfold. The staged registration asserts that the custom track has
 exactly one Bucket List challenge row (challenge 77 / slot 63). This makes the

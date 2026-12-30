@@ -1,17 +1,22 @@
-"""Stage the solo race assets in a copy of the runway-paint map."""
+"""Stage the solo race assets in a copy of a supplied Top Gear package."""
 import argparse
 from pathlib import Path
 import json
 import re
 import shutil
 import sqlite3
+import sys
 import xml.etree.ElementTree as ET
 
-from build_power_lap_route import PROJECT
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent
+for search_path in (PROJECT, HERE):
+    if str(search_path) not in sys.path:
+        sys.path.insert(0, str(search_path))
+
 from build_media import media_catalog
 from build_prop_test import atomic_write, digest
 
-HERE = Path(__file__).parent
 FILES = HERE / "power-lap"
 SOLO_SQL = HERE / "solo_power_lap.sql"
 SOURCE = PROJECT / "test-0.7.5-rc1-runway-paint/fh2-mods/CustomTracks/TopGear"
@@ -107,12 +112,44 @@ def add_solo_race_flow(flow, race_group):
     return solo_race_group
 
 
-def build(stock_database, installed_profiles):
-    if TARGET.exists():
-        raise FileExistsError(TARGET)
-    media = SOURCE / "media"
+def record_media_file(report, relative, destination, logical):
+    row = next((row for row in report["files"]
+                if row["media_path"].casefold() == logical.casefold()), None)
+    if row is None:
+        row = {}
+        report["files"].append(row)
+    row.update(
+        path=str(relative),
+        sha256=digest(destination),
+        bytes=destination.stat().st_size,
+        media_path=logical,
+        game_media_path="game:\\media\\" + logical,
+        override_relative_path=str(relative),
+    )
+
+
+def resolve_override_source(source, source_package):
+    if source.is_file():
+        return source
+    for root in (FILES / "staged-rc5/mediaoverride", FILES / "runtime-test/mediaoverride"):
+        try:
+            relative = source.relative_to(root)
+        except ValueError:
+            continue
+        candidate = source_package / "media" / "mediaoverride" / relative
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(source)
+
+
+def build(stock_database, installed_profiles, source_package=SOURCE, output=TARGET):
+    source_package = Path(source_package)
+    output = Path(output)
+    if output.exists():
+        raise FileExistsError(output)
+    media = source_package / "media"
     report = json.loads((media / "media.json").read_text())
-    legacy_sql = (SOURCE / "registration.sql").read_text(encoding="utf-8-sig")
+    legacy_sql = (source_package / "registration.sql").read_text(encoding="utf-8-sig")
     legacy_race_lines = (
         'AND NOT EXISTS (SELECT 1 FROM Events WHERE Id = 900000',
         'AND NOT EXISTS (SELECT 1 FROM Races WHERE Id = 900000',
@@ -124,7 +161,9 @@ def build(stock_database, installed_profiles):
     )
     base_sql = "\n".join(line for line in legacy_sql.splitlines()
                          if not line.lstrip().startswith(legacy_race_lines))
-    sql = (base_sql + "\n" + (FILES / "registration.sql").read_text(encoding="utf-8") +
+    extra_registration = FILES / "registration.sql"
+    extra_sql = extra_registration.read_text(encoding="utf-8") if extra_registration.is_file() else ""
+    sql = (base_sql + "\n" + extra_sql +
            "\n" + SOLO_SQL.read_text(encoding="utf-8")).encode()
     with sqlite3.connect(stock_database.resolve().as_uri() + "?mode=ro", uri=True) as stock:
         with sqlite3.connect(":memory:") as test:
@@ -167,118 +206,71 @@ def build(stock_database, installed_profiles):
                 query = f"SELECT * FROM {table} WHERE Id = 900000"
                 assert test.execute(query).fetchall() == stock.execute(query).fetchall()
 
-    shutil.copytree(SOURCE, TARGET)
-    target_media = TARGET / "media"
-    trigger_rel = "triggerzones/tz_race_activations/power_lap.tz"
+    shutil.copytree(source_package, output)
+    target_media = output / "media"
+    route_source = FILES / "Route5075.nt"
+    if not route_source.is_file():
+        route_source = media / "mediaoverride/tracks/TopGearCPS/trackroutes/Route5075.nt"
+    if not route_source.is_file():
+        raise FileNotFoundError(route_source)
     for relative, source in (
-        ("trackroutes/Route5075.nt", FILES / "Route5075.nt"),
-        ("trackroutes/Route5076.nt", FILES / "Route5075.nt"),
-        (trigger_rel, FILES / "signup.tz"),
+        ("trackroutes/Route5075.nt", route_source),
+        ("trackroutes/Route5076.nt", route_source),
     ):
         path = Path(report["override_relative_path"]) / relative
         destination = target_media / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
         logical = "tracks\\TopGearCPS\\" + relative.replace("/", "\\")
-        report["files"].append({"path": str(path), "sha256": digest(destination),
-                                "bytes": destination.stat().st_size, "media_path": logical,
-                                "game_media_path": "game:\\media\\" + logical,
-                                "override_relative_path": str(path)})
+        record_media_file(report, path, destination, logical)
     for logical, source in GLOBAL_MEDIA_OVERRIDES:
+        source = resolve_override_source(source, source_package)
         relative = Path("mediaoverride") / Path(logical.replace("\\", "/"))
         destination = target_media / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
-        report["files"].append({"path": str(relative), "sha256": digest(destination),
-                                "bytes": destination.stat().st_size, "media_path": logical,
-                                "game_media_path": "game:\\media\\" + logical,
-                                "override_relative_path": str(relative)})
+        record_media_file(report, relative, destination, logical)
+    visit = output / "visit"
+    visit_report = json.loads((visit / "visit.json").read_text())
+    flow_rel = f'stateflow/{visit_report["lifecycle_namespace"]}.xml'
+    flow_path = visit / "mediaoverride" / flow_rel
+    flow = ET.parse(flow_path).getroot()
+    entity_rel = f'EntityModel/entities_{visit_report["lifecycle_namespace"]}_native_race.xml'
+    entity_path = visit / "mediaoverride" / entity_rel
+    static_rel = entity_rel.replace("_native_race.xml", "_static_route.xml")
+    static_path = visit / "mediaoverride" / static_rel
+    static_group = ET.parse(static_path).getroot()
+    postrace = ET.fromstring(ET.tostring(static_group))
+    postrace_logical = "EntityModel\\entities_trackloadercps_postrace.xml"
+    postrace_relative = Path("mediaoverride") / postrace_logical.replace("\\", "/")
+    postrace_path = target_media / postrace_relative
+    previous_postrace = ET.parse(postrace_path).getroot()
+    startup = previous_postrace.find("entity[@id='free_roam_start']")
+    if startup is None:
+        raise ValueError("Verified post-race free-roam startup entity is missing")
+    postrace.append(startup)
+    ET.indent(postrace, space="  ")
+    atomic_write(postrace_path, ET.tostring(postrace, encoding="utf-8", xml_declaration=True))
+    record_media_file(report, postrace_relative, postrace_path, postrace_logical)
     catalog = target_media / report["catalog_name"]
     atomic_write(catalog, media_catalog(
         report["media_name"], report["files"],
         extra_paths={logical for logical, _ in GLOBAL_MEDIA_OVERRIDES}))
     report["catalog_sha256"] = digest(catalog)
     atomic_write(target_media / "media.json", (json.dumps(report, indent=2) + "\n").encode())
-    visit = TARGET / "visit"
-    visit_report = json.loads((visit / "visit.json").read_text())
-    flow_rel = f'stateflow/{visit_report["lifecycle_namespace"]}.xml'
-    flow_path = visit / "mediaoverride" / flow_rel
-    flow = ET.parse(flow_path).getroot()
-    enter = flow.find('state[@id="enter"]')
-    loader = next(node for node in enter.findall("node")
-                  if node.get("entity_group_file", "").endswith("_native_race"))
-    trigger_nodes = []
-    for path in (trigger_rel,):
-        node = ET.Element(
-            "node", state="free_roam_start.load_placeholder_trigger_zone",
-            file_name="game:\\media\\tracks\\TopGearCPS\\" + path.replace("/", "\\"))
-        enter.insert(list(enter).index(loader), node)
-        trigger_nodes.append(node)
-    entity_rel = f'EntityModel/entities_{visit_report["lifecycle_namespace"]}_native_race.xml'
-    entity_path = visit / "mediaoverride" / entity_rel
-    entities = ET.parse(entity_path).getroot()
-    # Reuse the garage prompt components without attaching career race state.
-    garage = entities.find("entity[@id='topgear_studio_outpost']")
-    sign = ET.fromstring(ET.tostring(garage))
-    sign.set("id", "top_gear_power_lap_sign")
-    properties = {
-        ("activation_trigger", "TriggerZoneName"): "race_trigger_zone_rt5075",
-        ("activation_state_machine", "TargetFlow"): "trackloadercps.power_lap_signup",
-        ("prompt", "TriggerPos"): "194,0.083,224",
-        ("prompt", "TriggerRadius"): "60",
-        ("prompt", "SpawnTriggerZone"): "true",
-        ("prompt", "NameLine1Text"): "InGame.IDS_SignUp1",
-        ("prompt", "ARNameLine1Text"): "InGame.IDS_SignUp1",
-        ("prompt", "ARNameLine2Text"): "InGame.IDS_SignUp2",
-        ("prompt", "InstructionText"): "",
-        ("prompt", "IconPath"): "/ForzaUI;component/Textures/Data_Bound/Placeholder/campaign_event_circuit.png",
-        ("activation_position", "Position"): "194,0.083,224",
-        ("map_element", "FilterType"): "dunsfold_power_lap",
-        ("map_element", "Position"): "194,0.083,224",
-        ("map_element", "Enabled"): "true",
-        ("map_context", "TitleStringID"): "InGame.IDS_SignUp1",
-        ("map_context", "DescriptionStringID"): "",
-        ("fast_travel_locator", "FallbackPosition"): "194,0.083,224",
-        ("hud_ar_ui", "Transform"): "1,0,0,0, 0,1,0,0, 0,0,1,0, 194,0.083,224,1",
-    }
-    for (component, key), value in properties.items():
-        prop = sign.find(f"property[@component='{component}'][@id='{key}']")
-        if prop is None:
-            prop = ET.SubElement(sign, "property", component=component, id=key)
-        prop.set("value", value)
-    entities.append(sign)
-    # Keep the settled free-roam group visible. Load the race options only on input.
-    static_rel = entity_rel.replace("_native_race.xml", "_static_route.xml")
-    static_path = visit / "mediaoverride" / static_rel
-    static_group = ET.parse(static_path).getroot()
-    for entity in entities:
-        if entity.get("id") != "trackloadercps_native_race_launcher":
-            existing = static_group.find(f'entity[@id="{entity.get("id")}"]')
-            if existing is not None:
-                static_group.remove(existing)
-            static_group.append(entity)
-    postrace = ET.fromstring(ET.tostring(static_group))
-    previous_postrace = ET.parse(
-        FILES / "runtime-test/mediaoverride/EntityModel/entities_trackloadercps_postrace.xml").getroot()
-    startup = previous_postrace.find("entity[@id='free_roam_start']")
-    if startup is None:
-        raise ValueError("Verified post-race free-roam startup entity is missing")
-    postrace.append(startup)
-    ET.indent(postrace, space="  ")
-    atomic_write(FILES / "runtime-test/mediaoverride/EntityModel/entities_trackloadercps_postrace.xml",
-                 ET.tostring(postrace, encoding="utf-8", xml_declaration=True))
-    static_loader = next(node for node in enter.findall("node")
-                         if node.get("entity_group_file", "").endswith("_static_route"))
-    enter.remove(loader)
-    for node in trigger_nodes:
-        enter.remove(node)
-        enter.insert(list(enter).index(static_loader), node)
-
-    signup = ET.SubElement(flow, "state", id="power_lap_signup")
-    ET.SubElement(signup, "node", state="global.ai_spawning_disable_and_wait")
-    ET.SubElement(signup, "node", state="global.load_entity_group",
-                  entity_group_file=entity_path.stem, allow_replace_if_group_exists="true",
-                  wait_for_state_machine_exit="false")
+    signup = flow.find('state[@id="power_lap_signup"]')
+    if signup is None:
+        signup = ET.SubElement(flow, "state", id="power_lap_signup")
+    if not any(node.get("state") == "global.ai_spawning_disable_and_wait"
+               for node in signup.findall("node")):
+        signup.insert(0, ET.Element("node", state="global.ai_spawning_disable_and_wait"))
+    signup_load = next((node for node in signup.findall("node")
+                        if node.get("state") == "global.load_entity_group"), None)
+    if signup_load is None:
+        signup_load = ET.SubElement(signup, "node", state="global.load_entity_group")
+    signup_load.set("entity_group_file", entity_path.stem)
+    signup_load.set("allow_replace_if_group_exists", "true")
+    signup_load.set("wait_for_state_machine_exit", "false")
     race_group = ET.Element("entity_group", id="trackloadercps_power_lap")
     racer = ET.SubElement(race_group, "entity", id="power_lap_race")
     flow_component = ET.SubElement(racer, "component", type="GameStateMachineComponent", id="race_activation_flow")
@@ -321,17 +313,19 @@ def build(stock_database, installed_profiles):
     )).encode("ascii"))
     visit_report["catalog_sha256"] = digest(visit_catalog)
     atomic_write(visit / "visit.json", (json.dumps(visit_report, indent=2) + "\n").encode())
-    sql_path = TARGET / "registration.sql"
+    sql_path = output / "registration.sql"
     atomic_write(sql_path, sql)
-    ini_path = TARGET / "track.ini"
+    ini_path = output / "track.ini"
     ini = ini_path.read_text(encoding="utf-8-sig")
+    ini, count = re.subn(r"^Version\s*=.*$", "Version = 0.7.8-dev", ini, flags=re.M)
+    assert count == 1
     for key, sha in [("CatalogSha256", report["catalog_sha256"]),
                      ("VisitCatalogSha256", visit_report["catalog_sha256"]),
                      ("RegistrationSha256", digest(sql_path))]:
         ini, count = re.subn(rf"^{key}\s*=.*$", f"{key} = {sha}", ini, flags=re.M)
         assert count == 1
     atomic_write(ini_path, ini.encode())
-    profiles = TARGET.parent / "TrackLoaderMapProfiles"
+    profiles = output.parent / "TrackLoaderMapProfiles"
     profiles.mkdir()
     for profile in ("MapProfileHud.xml", "MapProfilePauseMenu.xml", "MapProfileTest.xml"):
         path = installed_profiles / profile
@@ -352,12 +346,14 @@ def build(stock_database, installed_profiles):
         source = source[:match.end()] + "\n    " + ET.tostring(circuit, encoding="unicode") + source[match.end():]
         ET.fromstring(source)
         atomic_write(profiles / profile, source.encode("utf-8"))
-    print(TARGET)
+    print(output)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stock-database", type=Path, required=True)
     parser.add_argument("--map-profiles", type=Path, required=True)
+    parser.add_argument("--source-package", type=Path, default=SOURCE)
+    parser.add_argument("--output", type=Path, default=TARGET)
     args = parser.parse_args()
-    build(args.stock_database, args.map_profiles)
+    build(args.stock_database, args.map_profiles, args.source_package, args.output)

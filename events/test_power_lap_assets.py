@@ -1,3 +1,4 @@
+import configparser
 import hashlib
 import json
 import math
@@ -190,26 +191,32 @@ class PowerLapAssets(unittest.TestCase):
             keys = revised.find(f"./Timeline/Track[@path='SceneRoot.{name}.PosX']")
             self.assertAlmostEqual(float(keys[1].get("value")) - float(keys[0].get("value")), 1.5)
 
-    def test_signup_and_postrace_have_one_shared_marker(self):
+    def test_bucket_list_activation_and_postrace_use_shared_static_group(self):
         relative = "EntityModel/entities_trackloadercps_static_route.xml"
         static = ET.parse(STAGE / "visit/mediaoverride" / relative).getroot()
-        postrace = ET.parse(FILES / "runtime-test/mediaoverride/EntityModel/entities_trackloadercps_postrace.xml").getroot()
+        postrace = ET.parse(
+            STAGE / "media/mediaoverride/EntityModel/entities_trackloadercps_postrace.xml"
+        ).getroot()
         startup = postrace.find("entity[@id='free_roam_start']")
         self.assertIsNotNone(startup)
         postrace.remove(startup)
         self.assertEqual(canonical(static), canonical(postrace))
         self.assertIsNone(static.find("entity[@id='top_gear_power_lap_map_marker']"))
-        sign = static.find("entity[@id='top_gear_power_lap_sign']")
-        values = {(p.get("component"), p.get("id")): p.get("value") for p in sign.findall("property")}
-        self.assertEqual(values["map_element", "Enabled"], "true")
-        self.assertEqual(values["map_element", "FilterType"], "dunsfold_power_lap")
-        self.assertEqual(values["map_context", "TitleStringID"], "InGame.IDS_SignUp1")
-        self.assertEqual(values["map_context", "DescriptionStringID"], "")
-        self.assertTrue(values["prompt", "IconPath"].endswith("/campaign_event_circuit.png"))
-        self.assertEqual(values["activation_state_machine", "TargetFlow"], "trackloadercps.power_lap_signup")
-        self.assertEqual(values["prompt", "SpawnTriggerZone"], "true")
+        self.assertEqual(len(static.findall("entity[@id='top_gear_power_lap_sign']")), 1)
         self.assertIsNone(static.find("entity[@id='top_gear_solo_power_lap_sign']"))
+        for profile in ("MapProfileHud.xml", "MapProfilePauseMenu.xml", "MapProfileTest.xml"):
+            profile_root = ET.parse(STAGE.parent / "TrackLoaderMapProfiles" / profile).getroot()
+            icon_group = profile_root.find(".//Group[@name='dunsfold_power_lap']")
+            self.assertIsNotNone(icon_group)
+            self.assertIsNotNone(
+                icon_group.find("Filter[@tag='type'][@value='dunsfold_power_lap']"))
         flow = ET.parse(STAGE / "visit/mediaoverride/stateflow/trackloadercps.xml").getroot()
+        self.assertEqual(len(flow.findall('state[@id="power_lap_signup"]')), 1)
+        enter = flow.find('state[@id="enter"]')
+        self.assertEqual(
+            sum(node.get("state") == "free_roam_start.load_placeholder_trigger_zone"
+                for node in enter.findall("node")),
+            1)
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_signup"]'))
         self.assertEqual(
             [node.get("state") for node in
@@ -241,6 +248,9 @@ class PowerLapAssets(unittest.TestCase):
                          (route_dir / "Route5075.nt").read_bytes())
 
     def test_generated_catalogs_match_payloads(self):
+        manifest = configparser.ConfigParser()
+        manifest.read(STAGE / "track.ini")
+        self.assertEqual(manifest["Track"]["Version"], "0.7.8-dev")
         for folder, report_name in (("media", "media.json"), ("visit", "visit.json")):
             root = STAGE / folder
             report = json.loads((root / report_name).read_text())
