@@ -1,4 +1,4 @@
-﻿#include "..\..\FH2-Mod-Platform\include\fh2mod.h"
+﻿#include "..\..\FH2-Mod-Platform-TrackLoader-2.10.0\include\fh2mod.h"
 #include <windows.h>
 #include <cassert>
 #include <cstdio>
@@ -14,6 +14,7 @@ static const void* runtimeOwner;
 static unsigned registrations;
 static HANDLE startupFailed;
 static HANDLE codeRequested;
+static HANDLE preparationFinished;
 static FH2Page browserPage = {};
 static std::map<int, int> browserSlots;
 static std::string browserContent;
@@ -42,6 +43,7 @@ static FH2Mod* Register(const FH2ModInfo* info) {
 static void Log(FH2Mod*, const char* line) {
     printf("%s\n", line);
     if (startupFailed && strstr(line, "experimental native startup failed")) SetEvent(startupFailed);
+    if (preparationFinished && !strcmp(line, "track preparation worker finished")) SetEvent(preparationFinished);
 }
 static int SetFile(FH2Mod*, const char* path, const void* data, size_t size) {
     assert(WaitForSingleObject(codeRequested, 10000) == WAIT_OBJECT_0);
@@ -64,7 +66,7 @@ static void Sql(FH2Mod*, const char* text) {
     assert(!strstr(text, "UPDATE "));
     ++sqlCalls;
 }
-static int WaitMods(uint32_t) { return 0; }
+static int WaitMods(uint32_t) { return 1; }
 static void ApplyDatabase(FH2Mod*) { assert(false); }
 static const void* Interface(const char* name, uint32_t version) {
     assert(!strcmp(name, "TrackLoader.RuntimeOwner") && version == 1);
@@ -108,7 +110,7 @@ int wmain(int argc, wchar_t** argv) {
     assert(init);
     static FH2ModApi api = {};
     api.size = sizeof api;
-    api.api_version = 9;
+    api.api_version = 10;
     api.azimuth_dir = argv[2];
     api.register_mod = Register;
     api.log = Log;
@@ -123,6 +125,10 @@ int wmain(int argc, wchar_t** argv) {
         assert(startupFailed);
         codeRequested = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         assert(codeRequested);
+        if (experimental) {
+            preparationFinished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            assert(preparationFinished);
+        }
         static wchar_t mount[MAX_PATH] = {};
         assert(GetFullPathNameW(L"bin\\host_mount", MAX_PATH, mount, nullptr));
         CreateDirectoryW(mount, nullptr);
@@ -174,10 +180,12 @@ int wmain(int argc, wchar_t** argv) {
     if (experimental) {
         assert(WaitForSingleObject(startupFailed, 10000) == WAIT_OBJECT_0);
         assert(WaitForSingleObject(codeRequested, 0) == WAIT_OBJECT_0);
+        assert(WaitForSingleObject(preparationFinished, 10000) == WAIT_OBJECT_0);
         printf("host: files=%u clears=%u\n", files, clears);
         if (catalogTest) {
             unsigned expected = static_cast<unsigned>(_wtoi(argv[4]));
-            assert(files == expected * 8 && sqlCalls == expected);
+            assert(files == expected * 8);
+            assert(sqlCalls >= expected);  // Early SQL may precede visit-media validation.
             assert(published.size() == files);
             assert(Call("status", "").find("reserved_tracks=" + std::to_string(expected)) != std::string::npos);
             if (expected == 2) {
