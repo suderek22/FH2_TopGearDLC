@@ -13,22 +13,22 @@ a parked Lamborghini Huracan at approximately X 283.04, Y 0.23, Z 220.75 as
 its activation. It must not change the existing Stig race.
 
 The new registration uses race 90751, TrackId 10076, and a copy of route 5075
-as route 5076. It requests one lap, zero AI, and the 2014 Huracan (car 2164)
-through the stock IronMan EventCars path. Its separate trigger and
+as route 5076. It requests one lap and zero AI, and defines an EventCars row
+for the 2014 Huracan (car 2164). Its separate trigger and
 Bucket-List-style map marker use the requested coordinates. The native grid
 override is scoped to race 90751 plus track 10076/route 5076 on settled
 Dunsfold; the original race remains scoped to 90750 plus 10075/5075.
 Synthetic native tests and SQL execution against a disposable stock database
 pass. There has been no in-game verification.
 
-The per-event activation-flow prototype now waits for race options, unloads
-and reloads the player car through the EventCars setup, then starts the native
-race group. A separate state machine waits for `RaceQuit` and `StartDriving`
-but only after the event flow broadcasts its race-ready signal, before
-reloading the current garage car. This avoids reacting to unrelated race exits
-when activation is cancelled. The custom flow also retains the stock render
-and radio transitions. These transitions have only been validated as
-generated XML, not in-game.
+The per-event activation-flow prototype waits for race options, then attempts
+the EventCars selection using the stock unload/load/focus/position-restore
+sequence before starting the native race group. A separate state machine waits
+for the event's race-ready signal, `RaceQuit`, and `StartDriving` before
+reloading the current garage car and restoring its position. This avoids
+reacting to unrelated race exits when activation is cancelled. The custom
+flow also retains the stock render and radio transitions. These transitions
+have only been validated as generated XML, not in-game.
 
 **Known blocker; not playable:** the stock
 `race_flow.change_player_car_if_required` state exits immediately for
@@ -41,9 +41,13 @@ test. Stock IronMan examples use Island tracks. Do not install this partial
 runtime as a playable 0.7.8 test.
 
 The parked Huracan spawn is also unimplemented. The native Bucket List loader
-uses its own challenge activation flow, so its slot/car handoff is not yet
-connected to this circuit. The event still needs verified car restoration and
-safe finish, quit, retry, and failed-activation behavior.
+dynamically creates slots from database rows using a shared active-slot
+template whose activation target is `bucket_list_activation.root`; a row does
+not provide an event-specific flow target. Reusing a real slot would therefore
+start the Bucket List challenge flow instead of this circuit unless a scoped
+activation handoff is found. The event still needs in-game verification of
+car selection/restoration and safe finish, quit, retry, and failed-activation
+behavior.
 
 ## Current 0.7.5-rc5 candidate
 

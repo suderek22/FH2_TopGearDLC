@@ -61,19 +61,21 @@ def add_solo_race_flow(flow, race_group):
     prepare = ET.SubElement(flow, "state", id="solo_power_lap_prepare")
     ET.SubElement(prepare, "node", state="race_trigger_activation.prepare_offline_race_activation")
     ET.SubElement(prepare, "node", state="global.unload_player_car")
-    ET.SubElement(prepare, "node", state="global.load_player_car")
+    ET.SubElement(prepare, "node", state="global.load_player_car", set_focus_car="true")
+    ET.SubElement(prepare, "node", state="global.restore_car_position")
     ET.SubElement(prepare, "node", state="global.wait_for_loading_complete")
     ET.SubElement(prepare, "node", state="global.load_entity_group",
                   entity_group_file="entities_route_race", allow_replace_if_group_exists="true")
     ready = ET.SubElement(prepare, "node", id="set_ready_flag", state="global.set_ready")
     ET.SubElement(ready, "exit", target="solo_power_lap_enter_race")
     enter_race = ET.SubElement(flow, "state", id="solo_power_lap_enter_race")
-    ET.SubElement(enter_race, "node", state="global.broadcast_event",
-                  event="TrackLoaderCpsSoloPowerLapRaceReady")
     ET.SubElement(enter_race, "node", state="global.enable_mixer_snapshot", snapshot="BASE_Loading")
     switch_render = ET.SubElement(enter_race, "node", id="switch_render_mode_race",
                                   state="global.switch_render_mode_race")
-    ET.SubElement(switch_render, "exit", target=".exit")
+    ET.SubElement(switch_render, "exit", target="solo_power_lap_announce_ready")
+    announce_ready = ET.SubElement(flow, "state", id="solo_power_lap_announce_ready")
+    ET.SubElement(announce_ready, "node", state="global.broadcast_event",
+                  event="TrackLoaderCpsSoloPowerLapRaceReady")
     freeroam = ET.SubElement(flow, "state", id="solo_power_lap_freeroam")
     ET.SubElement(freeroam, "node", state="race_trigger_activation.prepare_for_free_roam")
     radio = ET.SubElement(freeroam, "node", state="global.set_radio_mode_free_roam")
@@ -88,7 +90,8 @@ def add_solo_race_flow(flow, race_group):
     ET.SubElement(restore, "node", state="global.wait_for_event", event="StartDriving")
     ET.SubElement(restore, "node", state="global.unload_player_car")
     ET.SubElement(restore, "node", state="global.select_in_current_garage_car", clear_forced_pi="true")
-    ET.SubElement(restore, "node", state="global.load_player_car")
+    ET.SubElement(restore, "node", state="global.load_player_car", set_focus_car="true")
+    ET.SubElement(restore, "node", state="global.restore_car_position")
     ET.SubElement(restore, "node", state="global.wait_for_loading_complete")
 
     solo_race_group = ET.fromstring(ET.tostring(race_group))

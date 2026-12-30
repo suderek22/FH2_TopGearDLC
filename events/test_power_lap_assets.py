@@ -40,7 +40,7 @@ def canonical(node):
 
 
 class PowerLapAssets(unittest.TestCase):
-    def test_solo_flow_forces_car_only_for_its_event_and_restores_after_return(self):
+    def test_solo_activation_flow_is_event_scoped_and_restores_after_return(self):
         flow = ET.Element("stateflow")
         race_group = ET.fromstring("""
             <entity_group id="trackloadercps_power_lap">
@@ -67,6 +67,17 @@ class PowerLapAssets(unittest.TestCase):
         self.assertEqual(
             solo_race.find("component[@id='restore_forced_car']/property[@id='TargetFlow']").get("value"),
             "trackloadercps.solo_power_lap_restore_car")
+        self.assertEqual(
+            race_group.find("entity[@id='power_lap_race']/component[@id='career_race_options']/property[@id='EventRaceId']").get("value"),
+            "90750")
+        self.assertEqual(
+            race_group.find("entity[@id='power_lap_race']/component[@id='race_activation_flow']/property[@id='TargetFlow']").get("value"),
+            "race_trigger_activation.root")
+        self.assertEqual(
+            states["solo_power_lap_root"].find("behavior[@id='GameControlWrapper']/transition").get("id"),
+            "onFailedToTakeControl")
+        self.assertEqual(states["solo_power_lap_root"].find("node").get("state"),
+                         "solo_power_lap_activation")
 
         activation_states = [node.get("state") for node in states["solo_power_lap_activation"].findall("node")]
         self.assertEqual(activation_states, [
@@ -76,14 +87,24 @@ class PowerLapAssets(unittest.TestCase):
         prepare_states = [node.get("state") for node in states["solo_power_lap_prepare"].findall("node")]
         self.assertEqual(prepare_states, [
             "race_trigger_activation.prepare_offline_race_activation", "global.unload_player_car",
-            "global.load_player_car", "global.wait_for_loading_complete",
+            "global.load_player_car", "global.restore_car_position", "global.wait_for_loading_complete",
             "global.load_entity_group", "global.set_ready"])
+        self.assertEqual(
+            states["solo_power_lap_prepare"].find("node[@state='global.load_player_car']").get("set_focus_car"),
+            "true")
         self.assertEqual(
             states["solo_power_lap_prepare"].find("node[@id='set_ready_flag']/exit").get("target"),
             "solo_power_lap_enter_race")
         self.assertEqual(
             [node.get("state") for node in states["solo_power_lap_enter_race"].findall("node")],
-            ["global.broadcast_event", "global.enable_mixer_snapshot", "global.switch_render_mode_race"])
+            ["global.enable_mixer_snapshot", "global.switch_render_mode_race"])
+        self.assertEqual(
+            states["solo_power_lap_enter_race"].find(
+                "node[@state='global.switch_render_mode_race']/exit").get("target"),
+            "solo_power_lap_announce_ready")
+        self.assertEqual(
+            [node.get("state") for node in states["solo_power_lap_announce_ready"].findall("node")],
+            ["global.broadcast_event"])
         self.assertEqual(
             [node.get("state") for node in states["solo_power_lap_freeroam"].findall("node")],
             ["race_trigger_activation.prepare_for_free_roam", "global.set_radio_mode_free_roam"])
@@ -91,13 +112,16 @@ class PowerLapAssets(unittest.TestCase):
             states["solo_power_lap_freeroam"].find("node[@state='global.set_radio_mode_free_roam']/exit").get("target"),
             "solo_power_lap_freeroam_render_mode")
         self.assertEqual(
-            states["solo_power_lap_enter_race"].find("node[@state='global.broadcast_event']").get("event"),
+            states["solo_power_lap_announce_ready"].find("node[@state='global.broadcast_event']").get("event"),
             "TrackLoaderCpsSoloPowerLapRaceReady")
         restore_states = [node.get("state") for node in states["solo_power_lap_restore_car"].findall("node")]
         self.assertEqual(restore_states, [
             "global.wait_for_event", "global.wait_for_event", "global.wait_for_event", "global.unload_player_car",
-            "global.select_in_current_garage_car", "global.load_player_car",
+            "global.select_in_current_garage_car", "global.load_player_car", "global.restore_car_position",
             "global.wait_for_loading_complete"])
+        self.assertEqual(
+            states["solo_power_lap_restore_car"].find("node[@state='global.select_in_current_garage_car']").get("clear_forced_pi"),
+            "true")
         self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[0].get("event"),
                          "TrackLoaderCpsSoloPowerLapRaceReady")
         self.assertEqual(states["solo_power_lap_restore_car"].findall("node")[1].get("event"), "RaceQuit")
@@ -195,6 +219,7 @@ class PowerLapAssets(unittest.TestCase):
         self.assertEqual(solo_values["map_element", "Position"], "283.04,0.23,220.75")
         flow = ET.parse(STAGE / "visit/mediaoverride/stateflow/trackloadercps.xml").getroot()
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_signup"]'))
+        self.assertIsNotNone(flow.find('state[@id="solo_power_lap_root"]'))
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_activation"]'))
         self.assertIsNotNone(flow.find('state[@id="solo_power_lap_restore_car"]'))
         restore_nodes = [node.get("state") for node in
@@ -203,6 +228,7 @@ class PowerLapAssets(unittest.TestCase):
             "global.wait_for_event", "global.wait_for_event", "global.wait_for_event",
             "global.unload_player_car",
             "global.select_in_current_garage_car", "global.load_player_car",
+            "global.restore_car_position",
             "global.wait_for_loading_complete"])
         solo_race = ET.parse(
             STAGE / "visit/mediaoverride/EntityModel/entities_trackloadercps_solo_power_lap.xml"
