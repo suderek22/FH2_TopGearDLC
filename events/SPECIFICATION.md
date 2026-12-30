@@ -21,14 +21,22 @@ Dunsfold; the original race remains scoped to 90750 plus 10075/5075.
 Synthetic native tests and SQL execution against a disposable stock database
 pass. There has been no in-game verification.
 
-**Not playable yet:** the parked Huracan has not been spawned in free roam,
-and the forced-car IronMan path on this custom circuit has not been verified.
-Stock examples show EventCars rows on IronMan races; that is the supported
-fixed-car route being tested, not proof it will work on Dunsfold. The native
-Bucket List loader uses its own challenge activation flow, so its slot/car
-handoff is not connected to this race. The event also needs verified car
-restoration and safe finish, quit, retry, and failed-activation behavior.
-Do not install this partial runtime as a playable 0.7.8 test.
+**Known blocker; not playable:** the stock
+`race_flow.change_player_car_if_required` state exits immediately for
+mainland tracks. Only its Island branch checks the race mode and invokes the
+EventCars-backed car load. The custom Dunsfold track is mainland, so race 90751
+will not select the Huracan through the current registration. Stock IronMan
+examples use Island tracks. Solving this with the existing flow would require
+a shared `race_flow.xml` override that routes mainland events through the
+stock mode check; that would affect every mainland race flow, even though
+non-IronMan modes would still exit without changing cars. This global change
+has not been approved or tested. Do not install this partial runtime as a
+playable 0.7.8 test.
+
+The parked Huracan spawn is also unimplemented. The native Bucket List loader
+uses its own challenge activation flow, so its slot/car handoff is not yet
+connected to this circuit. The event still needs verified car restoration and
+safe finish, quit, retry, and failed-activation behavior.
 
 ## Current 0.7.5-rc5 candidate
 
