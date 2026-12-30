@@ -6,6 +6,33 @@
 
 The preview projects the current 0.7.5 map's packed collision geometry into world X/Z coordinates. The turquoise line follows the authored circuit. Numbered gold lines mark the proposed checkpoint gates. The two parts of the crossover carry different checkpoint numbers and are driven in lap order.
 
+## 0.7.8 solo event: work in progress
+
+The requested second event uses the existing 5075 start and checkpoints, with
+a parked Lamborghini Huracan at approximately X 283.04, Y 0.23, Z 220.75 as
+its activation. It must not change the existing Stig race.
+
+The runtime reserves race ID 90751 and applies a one-car, zero-opponent grid
+only when that race is prepared on the settled Dunsfold world with track 10075
+and route 5075. This is covered by synthetic tests, not an in-game test.
+The stock database identifies the 2014 Huracan as car 2164.
+
+**Not playable yet:** registration, parked-car spawning, activation, fixed-car
+loading and restoration, and the Bucket List map icon are not implemented.
+The native Bucket List loads its own challenge flow, not a checkpoint race;
+its car handoff must be resolved before connecting it to the race. Its stock
+slot template includes `BucketListCarComponent`, while its loader refers to
+the mainland and island Bucket List trigger directories. The existing track
+package contains experimental challenge 77 and slot 63 data, but the current
+static route does not load the stock Bucket List slot group.
+
+Stock `race_flow.change_player_car_if_required` unloads and reloads the player
+car only on the offline Island ironman path, not an ordinary lap race. Merely
+adding an EventCars row would therefore not establish a fixed-car lap race.
+The eventual event also needs a verified return to the original garage car on
+finish, quit, retry and failed activation.
+Do not install this partial runtime as a playable 0.7.8 test.
+
 ## Current 0.7.5-rc5 candidate
 
 The user confirmed rc4's changes worked and the Astra was selected, but the AI name was blank in race and results. The dedicated AI row now uses AIPlayers string reference `0x801dfffe`; a signature-guarded platform-chained lookup returns `Stig` only for that unused table/key. Synthetic native and asset tests pass; **the name still needs in-game confirmation**. The previously confirmed race, marker, camera, grid and checkpoint assets are unchanged.

@@ -17,6 +17,7 @@ static bool missingTitle, failedConversion;
 alignas(8) static unsigned char uiTitle[32];
 static unsigned preparations;
 static bool rejectHook, expectCounts, changeNativeCount;
+static unsigned char expectedOpponents = 1;
 static std::vector<std::string> messages;
 struct ParticipantRecord { uintptr_t player; int car, colour; };
 static uintptr_t participantVtable;
@@ -34,9 +35,11 @@ static void Prepare(void* component, void* event, void* options) {
     ++preparations;
     auto bytes = static_cast<unsigned char*>(options);
     if (expectCounts) {
-        assert(bytes[0x228] == 2 && bytes[0x248] == 1 && bytes[0x268] == 1);
-        assert(bytes[0x4770] <= 1 && bytes[0x378] == 2);
-        uintptr_t participants = reinterpret_cast<uintptr_t>(&participant), end = participants + 16;
+        const unsigned char total = static_cast<unsigned char>(expectedOpponents + 1);
+        assert(bytes[0x228] == total && bytes[0x248] == expectedOpponents && bytes[0x268] == 1);
+        assert(bytes[0x4770] <= expectedOpponents && bytes[0x378] == total);
+        uintptr_t participants = reinterpret_cast<uintptr_t>(&participant);
+        uintptr_t end = participants + 16 * expectedOpponents;
         memcpy(static_cast<unsigned char*>(component) + 0x1e0, &participants, sizeof participants);
         memcpy(static_cast<unsigned char*>(component) + 0x1e8, &end, sizeof end);
     }
@@ -338,32 +341,65 @@ int main() {
     assert(assignedTitle == reinterpret_cast<void*>(5));
     assert(messages.back().find("intro title conversion failed") != std::string::npos);
     failedConversion = false;
+    raceId = TrackBinding::SoloPowerLapRaceId;
+    memcpy(component + 0xb0, &raceId, sizeof raceId);
+    expectedOpponents = 0;
+    for (unsigned char cached : {0, 1, 11}) {
+        Reset(1, cached);
+        Run();
+        assert(options[0x228] == 1 && options[0x248] == 0 && options[0x268] == 1);
+        assert(options[0x4770] == 0 && options[0x378] == 1);
+        assert(LastMessage("after AI preparation").find(
+            "Power Lap: after AI preparation track=10075 route=5075 total=1 Drivatars=0") == 0);
+        assert(LastMessage("career AI participants created=") == "Power Lap: career AI participants created=0");
+    }
+    Reset(8, 11);
+    Run();
+    for (unsigned i = 0; i < 8; ++i) assert(options[0x378 + i * 0x700] == 1);
+    Reset(1, 11);
+    changeNativeCount = true;
+    Run();
+    assert(LastMessage("after AI preparation").find("error: Power Lap: after AI preparation") == 0);
+    changeNativeCount = false;
+    ShowTitle();
+    assert(assignedTitle == reinterpret_cast<void*>(5));
+    expectedOpponents = 1;
+    raceId = 90750;
+    memcpy(component + 0xb0, &raceId, sizeof raceId);
     expectCounts = false;
     // Other routes/worlds and in-progress world swaps must pass through unchanged.
-    for (unsigned mode = 0; mode < 5; ++mode) {
-        Reset(1, 11);
-        if (mode == 0) options[0x128] ^= 1;
-        if (mode == 1) options[0x148] ^= 1;
-        if (mode == 2) manager[8] ^= 1;
-        if (mode == 3) manager[0x14] = 1;
-        if (mode == 4) component[0xb0] ^= 1;
-        const auto before = options;
-        const auto calls = preparations;
-        Run();
-        assert(options == before && preparations == calls + 1);
-        const auto lookups = titleLookups;
-        ShowTitle();
-        assert(assignedTitle == reinterpret_cast<void*>(5) && titleLookups == lookups);
-        if (mode == 2) manager[8] ^= 1;
-        manager[0x14] = 0;
-        if (mode == 4) component[0xb0] ^= 1;
+    for (int selectedRace : {90750, TrackBinding::SoloPowerLapRaceId}) {
+        memcpy(component + 0xb0, &selectedRace, sizeof selectedRace);
+        for (unsigned mode = 0; mode < 5; ++mode) {
+            Reset(1, 11);
+            if (mode == 0) options[0x128] ^= 1;
+            if (mode == 1) options[0x148] ^= 1;
+            if (mode == 2) manager[8] ^= 1;
+            if (mode == 3) manager[0x14] = 1;
+            if (mode == 4) { int otherRace = 90752; memcpy(component + 0xb0, &otherRace, sizeof otherRace); }
+            const auto before = options;
+            const auto calls = preparations;
+            Run();
+            assert(options == before && preparations == calls + 1);
+            const auto lookups = titleLookups;
+            ShowTitle();
+            assert(assignedTitle == reinterpret_cast<void*>(5) && titleLookups == lookups);
+            if (mode == 2) manager[8] ^= 1;
+            manager[0x14] = 0;
+            if (mode == 4) memcpy(component + 0xb0, &selectedRace, sizeof selectedRace);
+        }
     }
-    for (unsigned char buckets : {0, 9}) {
-        Reset(buckets, 11);
-        const auto before = options;
-        Run();
-        assert(options == before);
+    memcpy(component + 0xb0, &raceId, sizeof raceId);
+    for (int selectedRace : {90750, TrackBinding::SoloPowerLapRaceId}) {
+        memcpy(component + 0xb0, &selectedRace, sizeof selectedRace);
+        for (unsigned char buckets : {0, 9}) {
+            Reset(buckets, 11);
+            const auto before = options;
+            Run();
+            assert(options == before);
+        }
     }
+    memcpy(component + 0xb0, &raceId, sizeof raceId);
     Reset(1, 11);
     memset(options.data() + 0x360, 0, sizeof(uintptr_t));
     const auto before = options;

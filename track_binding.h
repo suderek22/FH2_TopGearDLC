@@ -19,6 +19,7 @@ constexpr uintptr_t MachineDestroy = 0x5415c0;
 constexpr uintptr_t SwapBegin = 0x93cfd0;
 constexpr uintptr_t MachineVtable = 0x2c98cf0;
 constexpr uintptr_t GroupParse = 0x50a2e0;
+constexpr int SoloPowerLapRaceId = 90751;
 
 struct Visit {
     TrackLifecycle::Names lifecycle;
@@ -439,7 +440,7 @@ public:
             Read(address + 0x148, &route, sizeof route) &&
             track == 10075 && route == 5075 && OnDunsfold();
     }
-    bool ApplyPowerLapCounts(void* options) {
+    bool ApplyPowerLapCounts(void* options, unsigned char opponents = 1) {
         using SetCount = void(*)(void*, unsigned char);
         const auto address = reinterpret_cast<uintptr_t>(options);
         unsigned char buckets = 0, cached = 0;
@@ -459,15 +460,16 @@ public:
             setMaximum[i] = reinterpret_cast<SetCount>(setter);
         }
         // Career presets carry independent total-grid and per-bucket limits.
-        reinterpret_cast<SetCount>(base + 0x17d9e20)(options, 2);
-        reinterpret_cast<SetCount>(base + 0x17d9e00)(options, 1);
-        reinterpret_cast<SetCount>(base + 0x17d9e10)(options, cached > 1 ? 1 : cached);
+        const unsigned char total = static_cast<unsigned char>(opponents + 1);
+        reinterpret_cast<SetCount>(base + 0x17d9e20)(options, total);
+        reinterpret_cast<SetCount>(base + 0x17d9e00)(options, opponents);
+        reinterpret_cast<SetCount>(base + 0x17d9e10)(options, cached > opponents ? opponents : cached);
         reinterpret_cast<SetCount>(base + 0x17d9e30)(options, 1);
         for (unsigned i = 0; i < buckets; ++i)
-            setMaximum[i](reinterpret_cast<void*>(address + 0x360 + i * 0x700), 2);
+            setMaximum[i](reinterpret_cast<void*>(address + 0x360 + i * 0x700), total);
         return true;
     }
-    void LogPowerLapCounts(void* options, const char* phase) const {
+    void LogPowerLapCounts(void* options, const char* phase, unsigned char expectedOpponents = 1) const {
         unsigned char total = 0, opponents = 0, cached = 0, buckets = 0;
         const auto address = reinterpret_cast<uintptr_t>(options);
         if (!Read(address + 0x228, &total, sizeof total) ||
@@ -477,7 +479,8 @@ public:
             api->log(mod, "error: Power Lap: grid count readback failed");
             return;
         }
-        const std::string message = std::string(total == 2 && opponents == 1 && cached <= 1 &&
+        const std::string message = std::string(total == expectedOpponents + 1 &&
+            opponents == expectedOpponents && cached <= expectedOpponents &&
             buckets == 1 ? "Power Lap: " : "error: Power Lap: ") + phase +
             " track=10075 route=5075 total=" + std::to_string(total) +
             " Drivatars=" + std::to_string(opponents) + " cached=" + std::to_string(cached) +
@@ -490,10 +493,13 @@ public:
         const bool powerLap = component &&
             Read(reinterpret_cast<uintptr_t>(component) + 0xb0, &raceId, sizeof raceId) &&
             raceId == 90750 && runtime->PowerLapOptions(options);
+        const bool soloPowerLap = raceId == SoloPowerLapRaceId && runtime->PowerLapOptions(options);
+        const bool supportedRace = powerLap || soloPowerLap;
+        const unsigned char expectedOpponents = soloPowerLap ? 0 : 1;
         runtime->powerLapTitle.store(powerLap);
 #ifdef TRACKLOADER_PLAYER_PROBE
-        if (powerLap) TrackRaceProbe::BeginSetup();
-        TrackRaceProbe::Preparation preparation(powerLap);
+        if (supportedRace) TrackRaceProbe::BeginSetup();
+        TrackRaceProbe::Preparation preparation(supportedRace);
 #endif
         if (runtime->OnDunsfold()) {
             int track = 0, route = 0;
@@ -502,23 +508,23 @@ public:
                 Read(address + 0x148, &route, sizeof route)) {
                 const std::string message = "Power Lap: career AI builder entered race=" +
                     std::to_string(raceId) + " track=" + std::to_string(track) +
-                    " route=" + std::to_string(route) + (powerLap ? " matched" : " not matched");
+                    " route=" + std::to_string(route) + (supportedRace ? " matched" : " not matched");
                 runtime->api->log(runtime->mod, message.c_str());
             } else {
                 runtime->api->log(runtime->mod, "error: Power Lap: career AI options identity unreadable");
             }
         }
-        if (powerLap && runtime->ApplyPowerLapCounts(options))
-            runtime->LogPowerLapCounts(options, "before AI preparation");
+        if (supportedRace && runtime->ApplyPowerLapCounts(options, expectedOpponents))
+            runtime->LogPowerLapCounts(options, "before AI preparation", expectedOpponents);
         runtime->originalPowerLapOptions(component, event, options);
-        if (powerLap) {
-            runtime->LogPowerLapCounts(options, "after AI preparation");
+        if (supportedRace) {
+            runtime->LogPowerLapCounts(options, "after AI preparation", expectedOpponents);
             uintptr_t begin = 0, end = 0;
             const auto owner = reinterpret_cast<uintptr_t>(component);
             if (Read(owner + 0x1e0, &begin, sizeof begin) &&
                 Read(owner + 0x1e8, &end, sizeof end) && end >= begin && (end - begin) % 16 == 0) {
                 const auto count = (end - begin) / 16;
-                const std::string message = std::string(count == 1 ? "Power Lap: " : "error: Power Lap: ") +
+                const std::string message = std::string(count == expectedOpponents ? "Power Lap: " : "error: Power Lap: ") +
                     "career AI participants created=" + std::to_string(count);
                 runtime->api->log(runtime->mod, message.c_str());
 #ifdef TRACKLOADER_PLAYER_PROBE
